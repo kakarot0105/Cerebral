@@ -4,3 +4,6 @@ __pycache__/
 *.swp
 .env
 *.log
+node_modules/
+venv/
+.venv/

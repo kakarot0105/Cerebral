@@ -1,48 +1,13 @@
 {
   "name": "cerebral",
+  "description": "Intelligent Model Router",
   "version": "1.0.0",
-  "description": "Intelligent Model Router - Routes queries to the best specialist AI model",
-  "emoji": "🧠",
-  "models": [
-    {
-      "id": "cerebral:auto",
-      "name": "🤖 Auto (Smart Selection)",
-      "description": "Automatically routes to the best specialist model"
-    },
-    {
-      "id": "cerebral:latest",
-      "name": "🧠 Cerebral Meta-Router",
-      "description": "Intelligent router meta-model"
-    },
-    {
-      "id": "qwen2.5-coder:14b",
-      "name": "💻 Qwen 2.5 Coder",
-      "description": "Code specialist - best for programming"
-    },
-    {
-      "id": "mistral:7b",
-      "name": "⚡ Mistral 7B",
-      "description": "Speed specialist - fastest responses"
-    },
-    {
-      "id": "llama3.1:8b",
-      "name": "🧬 Llama 3.1 8B",
-      "description": "General specialist - balanced intelligence"
-    },
-    {
-      "id": "llava:13b",
-      "name": "👁️ LLaVA 13B",
-      "description": "Vision specialist - image analysis"
-    },
-    {
-      "id": "nomic-embed-text",
-      "name": "🔍 Nomic Embeddings",
-      "description": "Embedding specialist - semantic search"
-    },
-    {
-      "id": "nemotron-3-super:cloud",
-      "name": "🚀 Nemotron-3 Super",
-      "description": "Cloud specialist - heavy reasoning"
+  "metadata": {
+    "openclaw": {
+      "emoji": "🧠",
+      "requires": {
+        "bins": ["ollama"]
+      }
     }
-  ]
+  }
 }
