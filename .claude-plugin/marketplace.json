@@ -1,0 +1,13 @@
+{
+  "name": "cerebral",
+  "owner": { "name": "kakarot0105" },
+  "metadata": { "description": "Cerebral: an agent relay for Claude Code" },
+  "plugins": [
+    {
+      "name": "cerebral",
+      "version": "2.1.0",
+      "source": "./",
+      "description": "Agent relay: when one coding agent nears its usage limit, the next one continues the same work."
+    }
+  ]
+}
