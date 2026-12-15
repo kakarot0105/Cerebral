@@ -2,7 +2,7 @@
 // work to the next agent when the current one is near or at its usage limit.
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, execSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { CliAgent } from './agent.js';
 import claude from './adapters/claude.js';
@@ -34,6 +34,50 @@ export const paths = (repo) => ({
 
 const git = (repo, ...args) =>
   execFileSync('git', args, { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+
+// Where the relay branch started: the branch it was cut from and that commit.
+function recordBase(repo) {
+  const commit = git(repo, 'rev-parse', 'HEAD');
+  let branch = null;
+  let upstream = null;
+  try { branch = git(repo, 'symbolic-ref', '--quiet', '--short', 'HEAD'); } catch { /* detached HEAD */ }
+  if (branch) { try { upstream = git(repo, 'rev-parse', '--abbrev-ref', `${branch}@{upstream}`); } catch { /* no remote */ } }
+  return { branch, upstream, commit, seen: commit };
+}
+
+// Has the base moved since we last looked? Fetches it first when it has a
+// remote; a failed fetch just means we compare against what is known locally.
+export function baseMoved(repo, base) {
+  if (!base?.branch) return null;
+  if (base.upstream) {
+    const [remote, ...rest] = base.upstream.split('/');
+    try {
+      execFileSync('git', ['fetch', '-q', remote, rest.join('/')], { cwd: repo, stdio: 'ignore', timeout: 30000, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
+    } catch { /* offline or no access */ }
+  }
+  for (const ref of [base.upstream && `refs/remotes/${base.upstream}`, `refs/heads/${base.branch}`]) {
+    if (!ref) continue;
+    let tip;
+    try { tip = git(repo, 'rev-parse', '--verify', '--quiet', ref); } catch { continue; }
+    if (tip === base.seen) continue;
+    let count = 0;
+    try { count = Number(git(repo, 'rev-list', '--count', `${base.seen}..${tip}`)); } catch { /* history rewritten */ }
+    return { ref: ref.replace(/^refs\/(remotes|heads)\//, ''), from: base.seen.slice(0, 9), to: tip.slice(0, 9), tip, count };
+  }
+  return null;
+}
+
+// What to check when the relay picks the work back up after a sleep or a restart.
+function wakeUp(repo, state, config, why) {
+  const moved = baseMoved(repo, state.base);
+  if (moved) state.base.seen = moved.tip;
+  let check = null;
+  if (config.wakeCheck) {
+    try { execSync(config.wakeCheck, { cwd: repo, stdio: 'pipe', timeout: 10 * 6e4 }); check = { cmd: config.wakeCheck, ok: true }; }
+    catch (err) { check = { cmd: config.wakeCheck, ok: false, tail: String(err.stdout || '').concat(String(err.stderr || '')).trim().slice(-600) }; }
+  }
+  return { why, base: state.base?.branch || null, moved: moved && { ref: moved.ref, from: moved.from, to: moved.to, count: moved.count }, check };
+}
 
 // Files an agent might create that must never be committed.
 const NEVER_COMMIT = ['.env', '.env.local', '.env.*.local', '*.pem', '*.key'].map((g) => `:(exclude,glob)**/${g}`);
@@ -124,9 +168,22 @@ const cutOffNote = (c) => c ? `
 
 IMPORTANT: the previous step (step ${c.step}, by ${c.agent}) was cut off before it finished (${c.reason}). HANDOFF.md still describes the state before that step. ${c.commit ? `Whatever it had changed was committed as ${c.commit}, marked "interrupted (wip)"` : 'It left no file changes'}. Before anything else, run \`git status\`${c.commit ? ` and \`git show ${c.commit}\`` : ''} and read the end of .relay/logs/ for that step. Then either finish that half-done work or undo it, bring HANDOFF.md in line with what is really in the repo, and only then carry on.` : '';
 
-export const stepPrompt = (goal, extra = '', cutOff = null) => `You are one agent in a relay of coding agents working on this repository. Another agent may take over after you at any time, with no memory of your session. HANDOFF.md is the only shared memory, so read HANDOFF.md and continue.
+const wakeNote = (w) => {
+  if (!w) return '';
+  const base = w.moved
+    ? `While it was away, the branch this work started from (${w.moved.ref}) moved from ${w.moved.from} to ${w.moved.to}${w.moved.count ? ` (${w.moved.count} new commit${w.moved.count === 1 ? '' : 's'})` : ' (its history was rewritten)'}. Do not merge, rebase or switch branches. Run \`git log --oneline ${w.moved.from}..${w.moved.to}\` and \`git diff --stat ${w.moved.from}..${w.moved.to}\`, and work out whether those changes touch anything this work depends on. Record what you find under "Notes for the next agent". If they conflict with the plan, make resolving that the first item under "Next steps" and stop there.`
+    : w.base ? `The branch this work started from (${w.base}) has not moved.` : '';
+  const check = !w.check ? 'Before editing anything, run the tests listed under "How to run tests".'
+    : w.check.ok ? `The relay ran \`${w.check.cmd}\` before starting you and it passed.`
+    : `The relay ran \`${w.check.cmd}\` before starting you and it FAILED:\n${w.check.tail}`;
+  return `
 
-Goal: ${goal}${cutOffNote(cutOff)}
+IMPORTANT: the relay has just picked this work back up ${w.why}. ${base} ${check} If something fails before you have changed anything, the cause is outside this step (the repository or its environment changed), not the handoff notes: say so in HANDOFF.md and fix that first.`;
+};
+
+export const stepPrompt = (goal, extra = '', cutOff = null, wake = null) => `You are one agent in a relay of coding agents working on this repository. Another agent may take over after you at any time, with no memory of your session. HANDOFF.md is the only shared memory, so read HANDOFF.md and continue.
+
+Goal: ${goal}${cutOffNote(cutOff)}${wakeNote(wake)}
 
 Do this now:
 1. Read HANDOFF.md, including "Decisions" and "Ruled out". Do not redo or undo earlier work, and do not retry an approach listed under "Ruled out" unless you record why it is worth another try. If the notes are not enough, the full output of every earlier step is in .relay/logs/ (one file per step).
@@ -202,11 +259,25 @@ export async function runRelay({ task, repo, config = loadConfig(), testMode = f
       try { git(repo, 'rev-parse', '--verify', '--quiet', `refs/heads/${state.branch}`); } catch { exists = false; }
       if (exists) throw new Error(`Branch "${state.branch}" already exists. The relay needs a new branch of its own.`);
     }
+    if (!resume) state.base = recordBase(repo);
     checkout(repo, state.branch);
     if (resume) commit(repo, 'relay: recover work left by an interrupted run');
     if (!fs.existsSync(p.handoff)) fs.writeFileSync(p.handoff, HANDOFF_TEMPLATE(state.goal));
     commit(repo, 'relay: start');
     save();
+    const noteWake = (why) => {
+      state.wake = wakeUp(repo, state, config, why);
+      const { moved, check } = state.wake;
+      if (moved) {
+        log(`${moved.ref} moved from ${moved.from} to ${moved.to} while the relay was away.`);
+        appendRelayLog(p.handoff, `${iso(Date.now())}: picked up ${why}; ${moved.ref} had moved from ${moved.from} to ${moved.to}${moved.count ? ` (${moved.count} new commits)` : ''}.`);
+      }
+      if (check) {
+        log(`Wake-up check \`${check.cmd}\` ${check.ok ? 'passed' : 'failed'}.`);
+        appendRelayLog(p.handoff, `${iso(Date.now())}: wake-up check \`${check.cmd}\` ${check.ok ? 'passed' : 'FAILED before any agent ran'}.`);
+      }
+    };
+    if (resume) noteWake('after being stopped and restarted');
     log(`Relay on branch ${state.branch}. Order: ${order.join(' -> ')}. Threshold ${threshold}%${testMode ? ' (test mode)' : ''}.`);
 
     const available = (n) => (state.agents[n].exhaustedUntil || 0) <= Date.now();
@@ -230,8 +301,10 @@ export async function runRelay({ task, repo, config = loadConfig(), testMode = f
         Object.assign(state, { active: null, status: 'sleeping', sleepUntil: until });
         save();
         log(`All agents are exhausted. Sleeping until ${iso(until)}.`);
+        const slept = Date.now();
         await sleep(until - Date.now() + 250, signal);
         Object.assign(state, { status: 'running', sleepUntil: null });
+        if (!signal?.aborted) noteWake(`after sleeping ${Math.max(1, Math.round((Date.now() - slept) / 6e4))} min while every agent was at its limit`);
         idx = 0; // back to the first agent whose limit has reset
         continue;
       }
@@ -251,7 +324,7 @@ export async function runRelay({ task, repo, config = loadConfig(), testMode = f
       const out = fs.createWriteStream(path.join(p.logs, `${String(state.step).padStart(3, '0')}-${name}.log`));
       current = agents[name];
       const notesBefore = fs.readFileSync(p.handoff, 'utf8');
-      const res = await current.start(stepPrompt(state.goal, config.extraInstructions, state.interrupted), repo, { timeoutMs: config.stepTimeoutMinutes * 6e4, log: out });
+      const res = await current.start(stepPrompt(state.goal, config.extraInstructions, state.interrupted, state.wake), repo, { timeoutMs: config.stepTimeoutMinutes * 6e4, log: out });
       current = null;
       out.end();
       if (res.droppedModel) {
@@ -271,6 +344,7 @@ export async function runRelay({ task, repo, config = loadConfig(), testMode = f
       const ok = res.exitCode === 0 && !res.timedOut && !res.limitHit;
       const sha = commit(repo, `relay(${name}): step ${state.step}${ok ? '' : ' interrupted (wip)'}`);
       // Tell whoever runs next that this step was cut off, and where its partial work is.
+      if (ok) state.wake = null;
       state.interrupted = ok ? null : {
         agent: name, step: state.step, commit: sha || null,
         reason: res.limitHit ? 'usage limit' : res.timedOut ? 'timeout' : `exit code ${res.exitCode}`,

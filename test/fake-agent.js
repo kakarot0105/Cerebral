@@ -26,6 +26,9 @@ function limitedThisTime() {
   return true;
 }
 
+if (process.argv.join(' ').includes('has just picked this work back up')) {
+  fs.writeFileSync('.relay/fake-saw-wake', process.argv.join(' '));
+}
 if (process.argv.join(' ').includes('was cut off before it finished')) {
   fs.writeFileSync('.relay/fake-saw-cutoff', process.argv.join(' '));
 }
