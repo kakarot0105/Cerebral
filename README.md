@@ -1,64 +1,114 @@
-# Cerebral - Intelligent Model Router
+# Cerebral: agent relay
 
-An OpenClaw skill that analyzes queries and intelligently routes them to the best specialist AI model.
+When one coding agent nears its usage limit, the next one continues the same
+work automatically. Agents run one at a time, headless, through their own CLI
+and their existing login:
 
-## Installation
+1. Antigravity CLI (`agy`)
+2. Claude Code (`claude`)
+3. Codex CLI (`codex`)
 
-Install as an OpenClaw skill:
+The order is configurable. The relay never reads or reuses stored credentials.
 
-```bash
-# Copy to OpenClaw skills directory
-cp -r . ~/.openclaw/skills/cerebral/
+## Use
 
-# Or let OpenClaw auto-install from marketplace
-/install-skill cerebral
-```
-
-## Usage
-
-### In OpenClaw/Telegram
+Needs Node 20 or newer and git. No dependencies to install.
 
 ```bash
-/cerebral "write a python function"
-/cerebral "explain machine learning"
-/cerebral "analyze this code"
+node bin/relay.js run "Add input validation to the signup form" --repo ~/code/myapp
 ```
 
-### From Command Line
+While it runs, the dashboard is at http://127.0.0.1:4317.
 
 ```bash
-bash ~/.openclaw/skills/cerebral/run.sh "your query"
+node bin/relay.js resume --repo ~/code/myapp      # continue an unfinished relay
+node bin/relay.js status --repo ~/code/myapp      # one-line summary per agent
+node bin/relay.js dashboard --repo ~/code/myapp   # dashboard only
 ```
 
-### With Ollama Directly
+Options: `--order claude,codex`, `--threshold 90`, `--port 5000`,
+`--no-dashboard`, `--config my.json`, `--test`.
+
+## How it works
+
+- The relay creates a branch `relay/<timestamp>` in the target repo and a
+  `HANDOFF.md` with the goal, done, next steps, decisions and how to run tests.
+- Each agent run does exactly one step from `HANDOFF.md`, updates the file and
+  exits. The relay commits after every step.
+- After each step the relay reads the agent's usage. At the threshold (95% by
+  default), on a limit error, on a timeout or after two failed runs, it logs
+  the handoff, commits, and starts the next agent with "read HANDOFF.md and
+  continue".
+- After the last agent it returns to the first one whose limit has reset. If
+  all are exhausted it sleeps until the earliest reset.
+- The relay stops when `HANDOFF.md` says `STATUS: DONE`.
+- If a CLI rejects the model named in the config (renamed or retired), the
+  relay retries that agent without `--model`, so it runs on the CLI's own
+  default, and notes it in the Relay log and on the dashboard.
+
+## Usage tracking
+
+| Agent | Source | State |
+|---|---|---|
+| Claude Code | `rate_limit_event` lines in `--output-format stream-json`: utilization per window and reset time | Verified |
+| Codex CLI | `rate_limits` in its session log (`~/.codex/sessions/**/rollout-*.jsonl`): `used_percent` and `resets_at` | Verified |
+| Antigravity CLI | `agy usage --json`: remaining fraction and reset time per quota window | Verified |
+
+Fallback for every agent: a failed run whose output contains a limit error
+("usage limit", "quota exceeded", "429" and similar). If the message gives no
+reset time, the agent rests for `cooldownMinutes`.
+
+## Safety
+
+- Works on a dedicated branch; commits at every step and handoff; never force
+  pushes. Pushing is off unless `"push": true` is set in the config.
+- One relay per repo, enforced by `.relay/lock`.
+- Every agent process has a timeout (`stepTimeoutMinutes`) and is killed with
+  its child processes when it runs out.
+- `"pty": true` runs an agent under a pseudo-terminal (macOS `script`), for
+  CLIs that hang without a terminal. `agy` 1.5.31 did not need it once signed in;
+  signed out it waits for a login code, which looks like a hang.
+- `.env`, `.pem` and `.key` files are never committed.
+- Every handoff is appended to `.relay/handoffs.jsonl` with reason, timestamp,
+  usage and commit, and to the "Relay log" section of `HANDOFF.md`.
+- The relay refuses to start on a dirty working tree.
+
+Agents run unattended with the permissions set in `relay.config.json`
+(`args`). The Claude default lets it edit files and run shell commands in the
+target repo without asking. Codex runs with `--sandbox workspace-write`
+and `agy` with `--mode auto --sandbox` (`--mode accept-edits` blocks shell
+commands in headless mode).
+
+## Files
+
+```
+bin/relay.js           command line
+src/relay.js           relay loop, lock, git, HANDOFF.md
+src/agent.js           runs any agent CLI: start, stop, status, usage
+src/adapters/*.js      per agent: command line and usage parsing
+src/dashboard.*        local dashboard
+relay.config.json      order, threshold, timeouts, agent commands
+```
+
+In the target repo the relay keeps its state in `.relay/` (ignored by git):
+`state.json`, `handoffs.jsonl`, `lock` and one log per step in `logs/`.
+
+## Test
 
 ```bash
-ollama run cerebral "your query"
+npm test
 ```
 
-## How It Works
+runs the whole relay against stand-in agents: threshold handoff through three
+agents, limit-error fallback, sleep until reset, timeout, lock and dashboard.
 
-Cerebral analyzes your query and routes it to the best specialist model:
+`--test` runs the real agents with a 5% threshold and a handoff after every
+step, to prove the relay end to end on a small task:
 
-- **Code** → Qwen 2.5 Coder 14B (programming expert)
-- **Vision** → LLaVA 13B (image analysis)
-- **Speed** → Mistral 7B (fast responses)
-- **General** → Llama 3.1 8B (balanced knowledge)
-- **Embeddings** → Nomic Embeddings (semantic search)
-
-## Requirements
-
-- Ollama
-- OpenClaw
-- 20GB disk space for models (auto-downloads)
-
-## Configuration
-
-Edit `skill.json` to customize:
-- Model selections
-- Confidence thresholds
-- Specialist assignments
+```bash
+node bin/relay.js run "Create hello.txt, then bye.txt, then done.txt, one per step" --repo /path/to/scratch-repo --test
+```
 
 ## License
 
-MIT - Use freely
+MIT
