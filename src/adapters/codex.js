@@ -1,4 +1,5 @@
-// Codex CLI. Headless: `codex exec <prompt>`.
+// Codex CLI. Headless: `codex exec --sandbox workspace-write --json <prompt>`
+// (flags checked against `codex exec --help`).
 // Usage comes from the `rate_limits` object Codex writes into its session log
 // (~/.codex/sessions/**/rollout-*.jsonl): used_percent and resets_at per
 // window. Only session logs are read, never auth.json.
@@ -63,7 +64,7 @@ function apply(agent, rl) {
 }
 
 export default {
-  verified: false, // flags not yet checked against `codex exec --help` on this Mac
+  verified: true,
   argv: (prompt, cfg) => ['exec', ...(cfg.args || []), prompt],
   onLine(line, agent) {
     if (line.includes('"rate_limits":{')) apply(agent, lastRateLimits(line));

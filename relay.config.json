@@ -1,5 +1,9 @@
 {
-  "order": ["claude", "agy", "codex"],
+  "order": [
+    "claude",
+    "agy",
+    "codex"
+  ],
   "threshold": 95,
   "stepTimeoutMinutes": 30,
   "cooldownMinutes": 60,
@@ -10,9 +14,27 @@
     "claude": {
       "type": "claude",
       "bin": "claude",
-      "args": ["--permission-mode", "acceptEdits", "--allowedTools", "Bash,Read,Edit,Write,Glob,Grep"]
+      "args": [
+        "--permission-mode",
+        "acceptEdits",
+        "--allowedTools",
+        "Bash,Read,Edit,Write,Glob,Grep"
+      ]
     },
-    "agy": { "type": "agy", "bin": "agy", "args": [], "pty": true },
-    "codex": { "type": "codex", "bin": "codex", "args": [] }
+    "agy": {
+      "type": "agy",
+      "bin": "agy",
+      "args": [],
+      "pty": true
+    },
+    "codex": {
+      "type": "codex",
+      "bin": "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
+      "args": [
+        "--sandbox",
+        "workspace-write",
+        "--json"
+      ]
+    }
   }
 }

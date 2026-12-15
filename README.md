@@ -48,7 +48,7 @@ Options: `--order claude,codex`, `--threshold 90`, `--port 5000`,
 | Agent | Source | State |
 |---|---|---|
 | Claude Code | `rate_limit_event` lines in `--output-format stream-json`: utilization per window and reset time | Verified |
-| Codex CLI | `rate_limits` in its session log (`~/.codex/sessions/**/rollout-*.jsonl`): `used_percent` and `resets_at` | Parser verified on real logs; CLI flags not yet |
+| Codex CLI | `rate_limits` in its session log (`~/.codex/sessions/**/rollout-*.jsonl`): `used_percent` and `resets_at` | Verified |
 | Antigravity CLI | None known yet | Fallback only |
 
 Fallback for every agent: a failed run whose output contains a limit error
