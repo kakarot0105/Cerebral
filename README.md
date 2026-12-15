@@ -64,6 +64,14 @@ Options: `--order claude,codex`, `--threshold 90`, `--port 5000`,
 - If an agent is cut off mid-step (limit, timeout or crash), the relay commits
   the partial work as "interrupted (wip)" and tells the next agent to check
   `git status` and that commit's diff before doing anything else.
+- The relay records the branch and commit it started from. When it wakes
+  from a sleep, or is resumed, it checks whether that base moved (fetching it
+  first if it has a remote) and tells the next agent what changed before it
+  edits anything. It never merges or rebases by itself.
+- Set `"wakeCheck"` in the config to a quick command (for example
+  `"npm test"`) and the relay runs it at wake-up, so a failure caused by the
+  world changing is not blamed on the handoff notes. Without it, the next
+  agent is told to run the tests first.
 - If an agent deletes or guts `HANDOFF.md`, the relay restores the previous
   version and notes it in the Relay log. Every step is also a git commit, so
   nothing an agent overwrites is lost.

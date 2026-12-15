@@ -9,7 +9,7 @@ import { CliAgent, LIMIT_RE, parseRetryAfter } from '../src/agent.js';
 import claude, { parseRateLimit } from '../src/adapters/claude.js';
 import { parseRateLimits } from '../src/adapters/codex.js';
 import { parseUsage } from '../src/adapters/agy.js';
-import { acquireLock, loadConfig, paths, resolveBin, runRelay, stepPrompt } from '../src/relay.js';
+import { acquireLock, baseMoved, loadConfig, paths, resolveBin, runRelay, stepPrompt } from '../src/relay.js';
 import { startDashboard } from '../src/dashboard.js';
 
 const FAKE = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fake-agent.js');
@@ -95,6 +95,10 @@ test('limit errors hand off, then the relay sleeps and returns to the first rese
   assert.equal(h[0].reason, 'limit error');
   assert.equal(h[0].usage.source, 'limit-error');
   assert.ok(log.some((l) => l.includes('Sleeping until')));
+  const woke = fs.readFileSync(path.join(repo, '.relay', 'fake-saw-wake'), 'utf8');
+  assert.match(woke, /picked this work back up after sleeping \d+ min/);
+  assert.match(woke, /\(main\) has not moved/);
+  assert.equal(state.wake, null);
   assert.deepEqual(['1', '2'].map((n) => fs.readFileSync(path.join(repo, 'work', `${n}.txt`), 'utf8').trim()), ['a', 'a']);
 });
 
@@ -162,6 +166,33 @@ test('after a mid-edit cutoff the next agent is pointed at the partial commit', 
   assert.match(prompt, /step 1, by a\) was cut off before it finished \(usage limit\)/);
   assert.ok(prompt.includes(`git show ${wip}`));
   assert.doesNotMatch(stepPrompt('g'), /was cut off/);
+});
+
+test('on wake-up the relay notices that the base branch moved and runs the wake-up check', async () => {
+  const repo = tempRepo();
+  const start = git(repo, 'rev-parse', 'HEAD');
+  const cfg = (extra) => config({ a: ['ok', 0.1] }, 2, extra);
+  const first = await runRelay({ task: 'two steps', repo, log: () => {}, config: cfg({ maxSteps: 1 }) });
+  assert.equal(first.status, 'max-steps');
+  assert.equal(first.base.commit, start);
+  assert.equal(baseMoved(repo, first.base), null);
+
+  git(repo, 'checkout', '-q', 'main');
+  fs.writeFileSync(path.join(repo, 'elsewhere.txt'), 'someone else\n');
+  git(repo, 'add', '-A');
+  git(repo, 'commit', '-q', '-m', 'main moves on');
+  git(repo, 'checkout', '-q', first.branch);
+
+  const log = [];
+  const state = await runRelay({ repo, log: (l) => log.push(l), config: cfg({ wakeCheck: 'node -e "process.exit(3)"' }) });
+  assert.equal(state.status, 'done');
+  assert.ok(log.some((l) => /main moved from/.test(l)));
+  const prompt = fs.readFileSync(path.join(repo, '.relay', 'fake-saw-wake'), 'utf8');
+  assert.match(prompt, /\(main\) moved from [0-9a-f]{9} to [0-9a-f]{9} \(1 new commit\)/);
+  assert.match(prompt, /it FAILED/);
+  const md = fs.readFileSync(paths(repo).handoff, 'utf8');
+  assert.match(md, /main had moved from/);
+  assert.match(md, /wake-up check .* FAILED before any agent ran/);
 });
 
 test('extra instructions from the config reach the agent prompt', () => {
