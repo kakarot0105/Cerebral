@@ -18,7 +18,9 @@
         "--permission-mode",
         "acceptEdits",
         "--allowedTools",
-        "Bash,Read,Edit,Write,Glob,Grep"
+        "Bash,Read,Edit,Write,Glob,Grep",
+        "--model",
+        "fable"
       ]
     },
     "agy": {
@@ -27,7 +29,9 @@
       "args": [
         "--mode",
         "auto",
-        "--sandbox"
+        "--sandbox",
+        "--model",
+        "gemini-4-hydrogen-xhigh"
       ],
       "pty": false
     },

@@ -104,6 +104,9 @@ ${goal}
 ## How to run tests
 (unknown yet)
 
+## Notes for the next agent
+(none yet)
+
 ## Relay log
 `;
 
@@ -115,7 +118,12 @@ Do this now:
 1. Read HANDOFF.md.
 2. If "Next steps" is empty or a placeholder, break the goal into small concrete steps and write them there.
 3. Do exactly ONE step: the first one under "Next steps". Run the tests if there are any.
-4. Update HANDOFF.md: move that step to "Done", correct "Next steps", record choices you made under "Decisions" and keep "How to run tests" accurate.
+4. Update HANDOFF.md so that an agent with no memory of your session can continue without re-discovering anything:
+   - move that step to "Done", naming the files you changed;
+   - correct "Next steps", each one concrete enough to act on;
+   - record every choice you made and why under "Decisions";
+   - keep "How to run tests" accurate, with the exact commands;
+   - under "Notes for the next agent" write what you learned that is not obvious from the code: where things live, pitfalls, things you tried that failed, anything left half-finished.
 5. If nothing is left to do, change the status line to "STATUS: DONE".
 
 Then stop. Do not commit, push or switch branches; the relay does that. Do not edit the "Relay log" section.`;
