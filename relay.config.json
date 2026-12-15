@@ -26,9 +26,10 @@
       "bin": "agy",
       "args": [
         "--mode",
-        "accept-edits"
+        "auto",
+        "--sandbox"
       ],
-      "pty": true
+      "pty": false
     },
     "codex": {
       "type": "codex",

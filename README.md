@@ -49,7 +49,7 @@ Options: `--order claude,codex`, `--threshold 90`, `--port 5000`,
 |---|---|---|
 | Claude Code | `rate_limit_event` lines in `--output-format stream-json`: utilization per window and reset time | Verified |
 | Codex CLI | `rate_limits` in its session log (`~/.codex/sessions/**/rollout-*.jsonl`): `used_percent` and `resets_at` | Verified |
-| Antigravity CLI | None known yet | Fallback only |
+| Antigravity CLI | `agy usage --json`: remaining fraction and reset time per quota window | Verified |
 
 Fallback for every agent: a failed run whose output contains a limit error
 ("usage limit", "quota exceeded", "429" and similar). If the message gives no
@@ -63,14 +63,18 @@ reset time, the agent rests for `cooldownMinutes`.
 - Every agent process has a timeout (`stepTimeoutMinutes`) and is killed with
   its child processes when it runs out.
 - `"pty": true` runs an agent under a pseudo-terminal (macOS `script`), for
-  CLIs that hang without a terminal.
+  CLIs that hang without a terminal. `agy` 1.5.31 did not need it once signed in;
+  signed out it waits for a login code, which looks like a hang.
+- `.env`, `.pem` and `.key` files are never committed.
 - Every handoff is appended to `.relay/handoffs.jsonl` with reason, timestamp,
   usage and commit, and to the "Relay log" section of `HANDOFF.md`.
 - The relay refuses to start on a dirty working tree.
 
 Agents run unattended with the permissions set in `relay.config.json`
 (`args`). The Claude default lets it edit files and run shell commands in the
-target repo without asking.
+target repo without asking. Codex runs with `--sandbox workspace-write`
+and `agy` with `--mode auto --sandbox` (`--mode accept-edits` blocks shell
+commands in headless mode).
 
 ## Files
 

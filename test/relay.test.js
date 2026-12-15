@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { CliAgent, LIMIT_RE, parseRetryAfter } from '../src/agent.js';
 import claude, { parseRateLimit } from '../src/adapters/claude.js';
 import { parseRateLimits } from '../src/adapters/codex.js';
+import { parseUsage } from '../src/adapters/agy.js';
 import { acquireLock, loadConfig, paths, runRelay } from '../src/relay.js';
 import { startDashboard } from '../src/dashboard.js';
 
@@ -45,6 +46,11 @@ test('usage parsers read the real formats', () => {
 
   const codexInfo = { primary: { used_percent: 1.0, window_minutes: 43200, resets_at: 1799791544 }, secondary: null, rate_limit_reached_type: null };
   assert.deepEqual(parseRateLimits(codexInfo), { pct: 1, resetsAt: 1799791544000, limited: false });
+
+  const agyOut = { command: { data: { groups: [{ buckets: [
+    { window: 'weekly', remaining_fraction: 0.9, reset_time: '2026-12-22T02:28:04Z' },
+    { window: '5h', remaining_fraction: 0.25, reset_time: '2026-12-15T07:28:04Z' }] }] } } };
+  assert.deepEqual(parseUsage(agyOut), { pct: 75, resetsAt: Date.parse('2026-12-15T07:28:04Z'), limited: false });
 
   assert.equal(parseRetryAfter('Try again in 3 hours.', 0), 3 * 36e5);
   assert.equal(parseRetryAfter('no hint here', 0), null);
