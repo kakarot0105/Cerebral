@@ -1,7 +1,7 @@
 {
   "order": [
-    "claude",
     "agy",
+    "claude",
     "codex"
   ],
   "threshold": 95,

@@ -4,8 +4,8 @@ When one coding agent nears its usage limit, the next one continues the same
 work automatically. Agents run one at a time, headless, through their own CLI
 and their existing login:
 
-1. Claude Code (`claude`)
-2. Antigravity CLI (`agy`)
+1. Antigravity CLI (`agy`)
+2. Claude Code (`claude`)
 3. Codex CLI (`codex`)
 
 The order is configurable. The relay never reads or reuses stored credentials.
