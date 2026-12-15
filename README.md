@@ -13,7 +13,8 @@ The order is configurable. The relay never reads or reuses stored credentials.
 ## Install
 
 Needs macOS or Linux, Node 20 or newer and git. The relay itself has no
-dependencies.
+dependencies. To use it from inside Claude Code, see "Use it inside Claude
+Code" below; to use it from a terminal:
 
 ```bash
 git clone https://github.com/kakarot0105/Cerebral.git
@@ -29,7 +30,7 @@ set `"order"` in `relay.config.json` or pass `--order claude,codex`.
 `"bin"` in the config can be a command name or a list of candidates; the
 first absolute path that exists is used, otherwise the command on your PATH.
 
-## Use
+## Use from a terminal
 
 ```bash
 node bin/cerebral.js run "Add input validation to the signup form" --repo ~/code/myapp
@@ -96,26 +97,32 @@ target repo without asking. Codex runs with `--sandbox workspace-write`
 and `agy` with `--mode auto --sandbox` (`--mode accept-edits` blocks shell
 commands in headless mode).
 
-## Start it from inside Claude Code
+## Use it inside Claude Code
 
-Save this as `~/.claude/commands/cerebral.md` to get a `/cerebral <task>` command
-(it assumes you ran `npm link`):
+Cerebral is a Claude Code plugin. Install it from this repo:
 
-```markdown
----
-description: Run the agent relay on a task in the current repo
-argument-hint: <task> | status | resume
----
-Arguments: $ARGUMENTS
-
-- `status`: run `cerebral status --repo .` and report the output.
-- `resume`: start `cerebral resume --repo .` as a background command.
-- Otherwise: check that `git status --porcelain` is empty (stop and say so if
-  not), then start `cerebral run "<task>" --repo .` as a background command.
-
-Then tell the user the dashboard is at http://127.0.0.1:4317. Do not do the
-task yourself or edit files in this repo while the relay runs.
 ```
+/plugin install cerebral --marketplace kakarot0105/Cerebral
+```
+
+On older Claude Code versions, do it in two steps:
+
+```
+/plugin marketplace add kakarot0105/Cerebral
+/plugin install cerebral@cerebral
+```
+
+Then, in a Claude Code session opened on the repo you want worked on:
+
+| Command | What it does |
+|---|---|
+| `/cerebral:run <task>` | Start the relay on a task, in the background |
+| `/cerebral:status` | Show the active agent, usage, reset times and handoffs |
+| `/cerebral:resume` | Continue an unfinished relay |
+
+You still need Node 20 or newer, git, and the agent CLIs installed and signed
+in. Do not use that Claude Code session on the same repo while the relay
+runs: only one agent may work in it at a time.
 
 ## Files
 

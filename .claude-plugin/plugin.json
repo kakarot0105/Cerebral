@@ -1,0 +1,10 @@
+{
+  "name": "cerebral",
+  "version": "2.1.0",
+  "description": "Agent relay: when one coding agent nears its usage limit, the next one continues the same work. Runs Antigravity CLI, Claude Code and Codex CLI in turn.",
+  "author": { "name": "kakarot0105" },
+  "repository": "https://github.com/kakarot0105/Cerebral",
+  "homepage": "https://github.com/kakarot0105/Cerebral#readme",
+  "license": "MIT",
+  "keywords": ["agents", "relay", "handoff", "usage-limits", "codex", "antigravity"]
+}
