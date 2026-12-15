@@ -1,0 +1,167 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { CliAgent, LIMIT_RE, parseRetryAfter } from '../src/agent.js';
+import claude, { parseRateLimit } from '../src/adapters/claude.js';
+import { parseRateLimits } from '../src/adapters/codex.js';
+import { acquireLock, loadConfig, paths, runRelay } from '../src/relay.js';
+import { startDashboard } from '../src/dashboard.js';
+
+const FAKE = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fake-agent.js');
+const git = (repo, ...args) => execFileSync('git', args, { cwd: repo, encoding: 'utf8' }).trim();
+
+function tempRepo() {
+  const repo = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'relay-test-')));
+  git(repo, 'init', '-q', '-b', 'main');
+  git(repo, 'config', 'user.email', 'relay@test.local');
+  git(repo, 'config', 'user.name', 'Relay Test');
+  fs.writeFileSync(path.join(repo, 'README.md'), 'test\n');
+  git(repo, 'add', '-A');
+  git(repo, 'commit', '-q', '-m', 'init');
+  return repo;
+}
+
+// agents: { name: [mode, utilization] }
+function config(agents, total, extra = {}) {
+  const defs = {};
+  for (const [name, [mode, util]] of Object.entries(agents)) {
+    defs[name] = { type: 'claude', bin: process.execPath, pre: [FAKE, name, mode, String(util), String(total)], args: [] };
+  }
+  return loadConfig(null, { order: Object.keys(agents), agents: defs, cooldownMinutes: 0.02, stepTimeoutMinutes: 1, ...extra });
+}
+
+const handoffs = (repo) => fs.readFileSync(paths(repo).handoffs, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+
+test('usage parsers read the real formats', () => {
+  const claudeInfo = { status: 'allowed', resetsAt: 1797307200, unifiedWindows: {
+    five_hour: { utilization: 0.11, resetsAt: 1797307200, status: 'allowed' },
+    seven_day: { utilization: 0.01, resetsAt: 1797854400, status: 'allowed' } } };
+  assert.deepEqual(parseRateLimit(claudeInfo), { pct: 11, resetsAt: 1797307200000, limited: false });
+  assert.deepEqual(parseRateLimit({ status: 'rejected', resetsAt: 1797307200 }), { pct: 100, resetsAt: 1797307200000, limited: true });
+
+  const codexInfo = { primary: { used_percent: 1.0, window_minutes: 43200, resets_at: 1799791544 }, secondary: null, rate_limit_reached_type: null };
+  assert.deepEqual(parseRateLimits(codexInfo), { pct: 1, resetsAt: 1799791544000, limited: false });
+
+  assert.equal(parseRetryAfter('Try again in 3 hours.', 0), 3 * 36e5);
+  assert.equal(parseRetryAfter('no hint here', 0), null);
+  assert.match('You have hit your limit', LIMIT_RE);
+  assert.doesNotMatch('All 12 tests passed', LIMIT_RE);
+});
+
+test('relays through three agents at the usage threshold', async () => {
+  const repo = tempRepo();
+  const log = [];
+  const state = await runRelay({ task: 'three steps', repo, log: (l) => log.push(l),
+    config: config({ a: ['ok', 0.96], b: ['ok', 0.97], c: ['ok', 0.5] }, 3) });
+
+  assert.equal(state.status, 'done');
+  assert.equal(state.step, 3);
+  assert.match(state.branch, /^relay\//);
+  assert.equal(git(repo, 'rev-parse', '--abbrev-ref', 'HEAD'), state.branch);
+  const h = handoffs(repo);
+  assert.deepEqual(h.map((x) => `${x.from}>${x.to}`), ['a>b', 'b>c']);
+  assert.match(h[0].reason, /usage 96% reached the 95% threshold/);
+  assert.ok(h.every((x) => x.ts && x.commit));
+  assert.deepEqual(['1', '2', '3'].map((n) => fs.readFileSync(path.join(repo, 'work', `${n}.txt`), 'utf8').trim()), ['a', 'b', 'c']);
+  assert.equal(git(repo, 'status', '--porcelain'), '');
+  const subjects = git(repo, 'log', '--format=%s');
+  assert.match(subjects, /relay\(a\): step 1/);
+  assert.match(subjects, /relay: handoff a -> b/);
+  assert.match(fs.readFileSync(paths(repo).handoff, 'utf8'), /## Relay log\n- .*a -> b/);
+  assert.equal(fs.existsSync(paths(repo).lock), false);
+  assert.equal(git(repo, 'log', 'main', '--format=%s'), 'init'); // main untouched
+});
+
+test('limit errors hand off, then the relay sleeps and returns to the first reset agent', async () => {
+  const repo = tempRepo();
+  const log = [];
+  const state = await runRelay({ task: 'two steps', repo, log: (l) => log.push(l),
+    config: config({ a: ['limit-once', 0.1], b: ['limit', 0.1] }, 2) });
+
+  assert.equal(state.status, 'done');
+  const h = handoffs(repo);
+  assert.deepEqual(h.slice(0, 2).map((x) => `${x.from}>${x.to}`), ['a>b', 'b>null']);
+  assert.equal(h[0].reason, 'limit error');
+  assert.equal(h[0].usage.source, 'limit-error');
+  assert.ok(log.some((l) => l.includes('Sleeping until')));
+  assert.deepEqual(['1', '2'].map((n) => fs.readFileSync(path.join(repo, 'work', `${n}.txt`), 'utf8').trim()), ['a', 'a']);
+});
+
+test('a limit reported in the stream is detected with its reset time', async () => {
+  const agent = new CliAgent('a', { bin: process.execPath, pre: [FAKE, 'a', 'stream-limit', '1', '1'] }, claude);
+  const res = await agent.start('x', os.tmpdir());
+  assert.equal(res.limitHit, true);
+  assert.equal(agent.usage().pct, 100);
+  assert.ok(agent.usage().resetsAt > Date.now());
+});
+
+test('a hung agent is killed at the timeout and the next one takes over', async () => {
+  const repo = tempRepo();
+  const state = await runRelay({ task: 'one step', repo, log: () => {},
+    config: config({ a: ['hang', 0.1], b: ['ok', 0.1] }, 1, { stepTimeoutMinutes: 0.01 }) });
+  assert.equal(state.status, 'done');
+  assert.match(handoffs(repo)[0].reason, /timed out/);
+});
+
+test('test mode forces a handoff after every step', async () => {
+  const repo = tempRepo();
+  const state = await runRelay({ task: 'three steps', repo, testMode: true, log: () => {},
+    config: config({ a: ['ok', 0.11], b: ['ok', 0.01], c: ['ok', 0.02] }, 3, { threshold: 5 }) });
+  assert.equal(state.status, 'done');
+  const h = handoffs(repo);
+  assert.deepEqual(h.map((x) => `${x.from}>${x.to}`), ['a>b', 'b>c']);
+  assert.match(h[0].reason, /usage 11% reached the 5% threshold/);
+  assert.match(h[1].reason, /test mode: forced handoff/);
+});
+
+test('stops when every agent is broken', async () => {
+  const repo = tempRepo();
+  const cfg = config({ a: ['ok', 0.1], b: ['ok', 0.1] }, 1);
+  cfg.agents.a.bin = cfg.agents.b.bin = '/nonexistent/agent-binary';
+  const state = await runRelay({ task: 'x', repo, config: cfg, log: () => {} });
+  assert.equal(state.status, 'failed');
+  assert.equal(fs.existsSync(paths(repo).lock), false);
+});
+
+test('only one relay can hold the lock; a dead holder is replaced', () => {
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'relay-lock-')), 'lock');
+  const release = acquireLock(file);
+  assert.throws(() => acquireLock(file), /already running/);
+  release();
+  fs.writeFileSync(file, '999999');
+  acquireLock(file)();
+  assert.equal(fs.existsSync(file), false);
+});
+
+test('refuses to start on a dirty working tree', async () => {
+  const repo = tempRepo();
+  fs.writeFileSync(path.join(repo, 'dirty.txt'), 'x');
+  await assert.rejects(runRelay({ task: 'x', repo, config: config({ a: ['ok', 0.1] }, 1), log: () => {} }), /not clean/);
+  assert.equal(fs.existsSync(paths(repo).lock), false);
+});
+
+test('an agent can run under a pseudo-terminal', { skip: process.platform !== 'darwin' }, async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'relay-pty-'));
+  fs.writeFileSync(path.join(dir, 'HANDOFF.md'), 'STATUS: IN PROGRESS\n## Done\n');
+  const agent = new CliAgent('a', { bin: process.execPath, pre: [FAKE, 'a', 'ok', '0.42', '1'], pty: true }, claude);
+  const res = await agent.start('x', dir, { timeoutMs: 20000 });
+  assert.equal(res.exitCode, 0);
+  assert.equal(agent.usage().pct, 42);
+});
+
+test('dashboard serves the page and the state', async () => {
+  const repo = tempRepo();
+  await runRelay({ task: 'one step', repo, log: () => {}, config: config({ a: ['ok', 0.3] }, 1) });
+  const server = await startDashboard(repo, 0);
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const data = await (await fetch(`${base}/api/state`)).json();
+  assert.equal(data.state.status, 'done');
+  assert.equal(data.state.agents.a.usage.pct, 30);
+  assert.match(data.handoffMd, /STATUS: DONE/);
+  assert.match(await (await fetch(base)).text(), /Agent relay/);
+  server.close();
+});

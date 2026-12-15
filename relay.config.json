@@ -1,0 +1,18 @@
+{
+  "order": ["claude", "agy", "codex"],
+  "threshold": 95,
+  "stepTimeoutMinutes": 30,
+  "cooldownMinutes": 60,
+  "maxSteps": 200,
+  "push": false,
+  "port": 4317,
+  "agents": {
+    "claude": {
+      "type": "claude",
+      "bin": "claude",
+      "args": ["--permission-mode", "acceptEdits", "--allowedTools", "Bash,Read,Edit,Write,Glob,Grep"]
+    },
+    "agy": { "type": "agy", "bin": "agy", "args": [], "pty": true },
+    "codex": { "type": "codex", "bin": "codex", "args": [] }
+  }
+}

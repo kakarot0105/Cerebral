@@ -1,0 +1,39 @@
+// A stand-in agent for the tests. Called as:
+//   node fake-agent.js <name> <mode> <utilization> <totalSteps> -p <prompt> ...
+// It speaks the same stream format as Claude Code so the real parser is used.
+import fs from 'node:fs';
+
+const [name, mode, util, total] = process.argv.slice(2);
+const resetsAt = Math.ceil(Date.now() / 1000) + 2;
+const event = (status) => console.log(JSON.stringify({
+  type: 'rate_limit_event',
+  rate_limit_info: { status, resetsAt, unifiedWindows: { five_hour: { utilization: Number(util), resetsAt, status } } },
+}));
+
+function limitedThisTime() {
+  if (mode === 'limit') return true;
+  if (mode !== 'limit-once') return false;
+  const marker = `.relay/fake-${name}`;
+  if (fs.existsSync(marker)) return false;
+  fs.writeFileSync(marker, '1');
+  return true;
+}
+
+if (mode === 'hang') {
+  setInterval(() => {}, 1000);
+} else if (mode === 'stream-limit') {
+  event('rejected');
+  process.exit(1);
+} else if (limitedThisTime()) {
+  console.error('Error: usage limit reached. Try again in 2 seconds.');
+  process.exit(1);
+} else {
+  let md = fs.readFileSync('HANDOFF.md', 'utf8');
+  const n = (md.match(/^- step \d+ by /gm) || []).length + 1;
+  fs.mkdirSync('work', { recursive: true });
+  fs.writeFileSync(`work/${n}.txt`, `${name}\n`);
+  md = md.replace('## Done\n', `## Done\n- step ${n} by ${name}\n`);
+  if (n >= Number(total)) md = md.replace('STATUS: IN PROGRESS', 'STATUS: DONE');
+  fs.writeFileSync('HANDOFF.md', md);
+  event('allowed');
+}
