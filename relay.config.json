@@ -39,7 +39,10 @@
     },
     "codex": {
       "type": "codex",
-      "bin": "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
+      "bin": [
+        "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
+        "codex"
+      ],
       "args": [
         "--sandbox",
         "workspace-write",

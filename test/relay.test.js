@@ -9,7 +9,7 @@ import { CliAgent, LIMIT_RE, parseRetryAfter } from '../src/agent.js';
 import claude, { parseRateLimit } from '../src/adapters/claude.js';
 import { parseRateLimits } from '../src/adapters/codex.js';
 import { parseUsage } from '../src/adapters/agy.js';
-import { acquireLock, loadConfig, paths, runRelay } from '../src/relay.js';
+import { acquireLock, loadConfig, paths, resolveBin, runRelay } from '../src/relay.js';
 import { startDashboard } from '../src/dashboard.js';
 
 const FAKE = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fake-agent.js');
@@ -146,6 +146,12 @@ test('stops when every agent is broken', async () => {
   const state = await runRelay({ task: 'x', repo, config: cfg, log: () => {} });
   assert.equal(state.status, 'failed');
   assert.equal(fs.existsSync(paths(repo).lock), false);
+});
+
+test('bin candidates: an existing absolute path wins, else the command name', () => {
+  assert.equal(resolveBin('codex'), 'codex');
+  assert.equal(resolveBin(['/nonexistent/codex', 'codex']), 'codex');
+  assert.equal(resolveBin([process.execPath, 'codex']), process.execPath);
 });
 
 test('only one relay can hold the lock; a dead holder is replaced', () => {

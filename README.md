@@ -10,9 +10,26 @@ and their existing login:
 
 The order is configurable. The relay never reads or reuses stored credentials.
 
-## Use
+## Install
 
-Needs Node 20 or newer and git. No dependencies to install.
+Needs macOS or Linux, Node 20 or newer and git. The relay itself has no
+dependencies.
+
+```bash
+git clone https://github.com/kakarot0105/Cerebral.git
+cd Cerebral
+npm link        # optional: makes the `relay` command available everywhere
+```
+
+Install and sign in to the agent CLIs you want to use, each with its own
+account: `claude`, `agy`, `codex`. The relay uses whichever logins already
+exist and skips an agent whose CLI is missing or fails. To use fewer agents,
+set `"order"` in `relay.config.json` or pass `--order claude,codex`.
+
+`"bin"` in the config can be a command name or a list of candidates; the
+first absolute path that exists is used, otherwise the command on your PATH.
+
+## Use
 
 ```bash
 node bin/relay.js run "Add input validation to the signup form" --repo ~/code/myapp
@@ -78,6 +95,27 @@ Agents run unattended with the permissions set in `relay.config.json`
 target repo without asking. Codex runs with `--sandbox workspace-write`
 and `agy` with `--mode auto --sandbox` (`--mode accept-edits` blocks shell
 commands in headless mode).
+
+## Start it from inside Claude Code
+
+Save this as `~/.claude/commands/relay.md` to get a `/relay <task>` command
+(it assumes you ran `npm link`):
+
+```markdown
+---
+description: Run the agent relay on a task in the current repo
+argument-hint: <task> | status | resume
+---
+Arguments: $ARGUMENTS
+
+- `status`: run `relay status --repo .` and report the output.
+- `resume`: start `relay resume --repo .` as a background command.
+- Otherwise: check that `git status --porcelain` is empty (stop and say so if
+  not), then start `relay run "<task>" --repo .` as a background command.
+
+Then tell the user the dashboard is at http://127.0.0.1:4317. Do not do the
+task yourself or edit files in this repo while the relay runs.
+```
 
 ## Files
 
