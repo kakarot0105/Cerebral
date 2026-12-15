@@ -5,7 +5,7 @@
   "plugins": [
     {
       "name": "cerebral",
-      "version": "2.1.1",
+      "version": "2.1.2",
       "source": "./",
       "description": "Agent relay: when one coding agent nears its usage limit, the next one continues the same work."
     }
