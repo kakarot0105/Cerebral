@@ -1,12 +1,29 @@
 // One class runs every agent CLI as a headless child process. The per-agent
 // files in adapters/ only say how to build the command line and how to read
 // usage out of that CLI's output.
-import { spawn } from 'node:child_process';
+import { spawn, execFileSync } from 'node:child_process';
 
 // Fallback: wording the CLIs use when a usage limit is hit. Only applied to a
 // run that failed, so code or logs that merely mention "429" don't trigger it.
 export const LIMIT_RE =
-  /(usage|rate|session|weekly|daily|5-hour) limit|hit your limit|limit (reached|exceeded)|quota (exceeded|exhausted)|out of (credits|quota)|RESOURCE_EXHAUSTED|rate_limit_exceeded|too many requests|\b429\b/i;
+  /(usage|rate|session|weekly|daily|5-hour) limit|hit your limit|limit (reached|exceeded)|quota (exceeded|exhausted)|out of (credits|quota)|RESOURCE_EXHAUSTED|rate_limit_exceeded|too many requests/i;
+
+// A process and all its descendants. Needed because a pty wrapper puts the
+// agent in its own session, out of reach of a process-group kill.
+function processTree(root) {
+  let rows = [];
+  try {
+    rows = execFileSync('ps', ['-axo', 'pid=,ppid='], { encoding: 'utf8' }).trim().split('\n').map((l) => l.trim().split(/\s+/).map(Number));
+  } catch { /* ps unavailable: fall back to the group kill */ }
+  const tree = [root];
+  for (let i = 0; i < tree.length; i++) for (const [pid, ppid] of rows) if (ppid === tree[i]) tree.push(pid);
+  return tree;
+}
+
+function killAll(pids, signal) {
+  try { process.kill(-pids[0], signal); } catch { /* group already gone */ }
+  for (const pid of pids) { try { process.kill(pid, signal); } catch { /* already gone */ } }
+}
 
 const UNIT_MS = { second: 1e3, minute: 6e4, hour: 36e5, day: 864e5 };
 
@@ -38,7 +55,11 @@ export class CliAgent {
 
   stop(signal = 'SIGTERM') {
     if (!this.child?.pid) return;
-    try { process.kill(-this.child.pid, signal); } catch { /* already gone */ }
+    const pids = processTree(this.child.pid);
+    killAll(pids, signal);
+    // Anything still alive after 5 s is killed outright, even if the direct
+    // child has already exited.
+    if (signal !== 'SIGKILL') setTimeout(() => killAll(pids, 'SIGKILL'), 5000).unref();
   }
 
   // Runs the agent on `task` inside `repo` and resolves when it exits:
@@ -65,7 +86,6 @@ export class CliAgent {
       const timer = setTimeout(() => {
         timedOut = true;
         this.stop('SIGTERM');
-        setTimeout(() => this.stop('SIGKILL'), 5000).unref();
       }, timeoutMs);
 
       const finish = async (exitCode) => {

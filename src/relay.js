@@ -35,9 +35,12 @@ export const paths = (repo) => ({
 const git = (repo, ...args) =>
   execFileSync('git', args, { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 
+// Files an agent might create that must never be committed.
+const NEVER_COMMIT = ['.env', '.env.local', '.env.*.local', '*.pem', '*.key'].map((g) => `:(exclude,glob)**/${g}`);
+
 function commit(repo, message) {
-  git(repo, 'add', '-A');
-  if (!git(repo, 'status', '--porcelain')) return null;
+  git(repo, 'add', '-A', '--', '.', ...NEVER_COMMIT);
+  if (!git(repo, 'diff', '--cached', '--name-only')) return null;
   git(repo, 'commit', '-q', '-m', message);
   return git(repo, 'rev-parse', '--short', 'HEAD');
 }
@@ -65,9 +68,10 @@ export function acquireLock(file) {
       return () => { try { fs.unlinkSync(file); } catch { /* already released */ } };
     } catch (err) {
       if (err.code !== 'EEXIST') throw err;
-      const pid = Number(fs.readFileSync(file, 'utf8'));
+      let pid = 0;
+      try { pid = Number(fs.readFileSync(file, 'utf8')); } catch { continue; } // holder just released it
       if (pid && alive(pid)) throw new Error(`Another relay is already running in this repo (pid ${pid}).`);
-      fs.unlinkSync(file);
+      try { fs.unlinkSync(file); } catch { /* someone else removed the stale lock */ }
     }
   }
   throw new Error('Could not acquire the relay lock.');
@@ -169,6 +173,11 @@ export async function runRelay({ task, repo, config = loadConfig(), testMode = f
       if (adapter.verified === false) log(`Note: the ${name} adapter's flags are not verified against its --help yet.`);
     }
 
+    if (!resume) { // never work on a branch that already exists, such as main
+      let exists = true;
+      try { git(repo, 'rev-parse', '--verify', '--quiet', `refs/heads/${state.branch}`); } catch { exists = false; }
+      if (exists) throw new Error(`Branch "${state.branch}" already exists. The relay needs a new branch of its own.`);
+    }
     checkout(repo, state.branch);
     if (resume) commit(repo, 'relay: recover work left by an interrupted run');
     if (!fs.existsSync(p.handoff)) fs.writeFileSync(p.handoff, HANDOFF_TEMPLATE(state.goal));

@@ -50,6 +50,7 @@ test('usage parsers read the real formats', () => {
   assert.equal(parseRetryAfter('no hint here', 0), null);
   assert.match('You have hit your limit', LIMIT_RE);
   assert.doesNotMatch('All 12 tests passed', LIMIT_RE);
+  assert.doesNotMatch('expected status 429 but got 200', LIMIT_RE);
 });
 
 test('relays through three agents at the usage threshold', async () => {
@@ -135,6 +136,20 @@ test('only one relay can hold the lock; a dead holder is replaced', () => {
   fs.writeFileSync(file, '999999');
   acquireLock(file)();
   assert.equal(fs.existsSync(file), false);
+});
+
+test('refuses an existing branch and never commits secret files', async () => {
+  const repo = tempRepo();
+  await assert.rejects(runRelay({ task: 'x', repo, log: () => {}, config: config({ a: ['ok', 0.1] }, 1, { branch: 'main' }) }), /already exists/);
+  // Left behind in the working tree before the step commit, as an agent might.
+  const cfg = config({ a: ['ok', 0.1] }, 1);
+  cfg.agents.a.pre = ['-e', `require('fs').writeFileSync('.env','SECRET=1');require('fs').writeFileSync('id.pem','x');process.argv.splice(1,0,'x');require(${JSON.stringify(FAKE)})`, 'a', 'ok', '0.1', '1'];
+  const state = await runRelay({ task: 'y', repo, log: () => {}, config: cfg });
+  assert.equal(state.status, 'done');
+  const tracked = git(repo, 'ls-files');
+  assert.doesNotMatch(tracked, /\.env|id\.pem/);
+  assert.match(tracked, /work\/1\.txt/);
+  assert.ok(fs.existsSync(path.join(repo, '.env')));
 });
 
 test('refuses to start on a dirty working tree', async () => {
