@@ -41,8 +41,11 @@
 
   h2 { font: 600 1.35rem/1.2 var(--display); margin: 0 0 12px; }
 
+  .intro { margin-top: 30px; } .intro h2 { margin-bottom: 2px; }
+  .intro p, .hint { margin: 0 0 12px; color: var(--dim); font-size: .875rem; }
+  .below h2 { margin-bottom: 2px; } .below h2 + div { margin-top: 12px; }
   /* The track */
-  .track { margin-top: 30px; background: var(--surface); border: 1px solid var(--rule); border-radius: 14px; display: grid; grid-template-columns: minmax(190px, 270px) 1fr; overflow: hidden; }
+  .track { margin-top: 0; background: var(--surface); border: 1px solid var(--rule); border-radius: 14px; display: grid; grid-template-columns: minmax(190px, 270px) 1fr; overflow: hidden; }
   .lanes > div { height: var(--lane); padding: 12px 18px; border-top: 1px dashed var(--lane-line); display: flex; flex-direction: column; justify-content: center; gap: 3px; min-width: 0; }
   .lanes > div:first-child { border-top: 0; }
   .who { display: flex; align-items: baseline; gap: 10px; }
@@ -51,7 +54,8 @@
   .state { font-size: .8125rem; color: var(--dim); white-space: nowrap; }
   .state.on { color: var(--c); font-weight: 600; }
   .meter { display: flex; align-items: center; gap: 10px; font-size: .875rem; font-variant-numeric: tabular-nums; }
-  .meter b { min-width: 3.2em; font: 700 1.05rem/1 var(--display); }
+  .meter .of { color: var(--dim); font-size: .8125rem; white-space: nowrap; }
+  .meter b { font: 700 1.05rem/1 var(--display); }
   .meter i { flex: 1; height: 6px; border-radius: 3px; background: var(--rule); overflow: hidden; }
   .meter i u { display: block; height: 100%; background: var(--c); }
   .meter i u.near { background: var(--warn); } .meter i u.over { background: var(--stop); }
@@ -98,7 +102,7 @@
     header { grid-template-columns: 1fr; } #status { text-align: left; }
     h1 { font-size: 2.1rem; }
     .track { grid-template-columns: 150px 1fr; }
-    .lanes > div { padding: 10px 12px; } .name { font-size: 1.3rem; } .meter i { display: none; }
+    .lanes > div { padding: 10px 12px; } .name { font-size: 1.3rem; } .meter i, .state { display: none; }
     .below { grid-template-columns: 1fr; gap: 32px; }
   }
   @media (prefers-reduced-motion: reduce) { .leg.running::after { animation: none; box-shadow: 0 0 0 4px var(--c); } }
@@ -116,10 +120,14 @@
     <p id="sub"></p>
   </header>
 
+  <div class="intro" id="intro" hidden>
+    <h2>Who did which step</h2>
+    <p>Each bar is the steps one agent did. A dotted line marks a switch to the next agent.</p>
+  </div>
   <section class="track" id="track" hidden>
     <div>
       <div class="lanes" id="lanes"></div>
-      <div class="axis-label">Step</div>
+      <div class="axis-label">Step number</div>
     </div>
     <div class="course" tabindex="0" aria-label="Which agent ran each step">
       <div class="legs" id="legs"></div>
@@ -129,11 +137,12 @@
 
   <div class="below" id="below" hidden>
     <section>
-      <h2>Handoffs</h2>
+      <h2>Switches between agents</h2>
       <div id="history"></div>
     </section>
     <section>
-      <h2>HANDOFF.md</h2>
+      <h2>Shared notes</h2>
+      <p class="hint">HANDOFF.md, the file the agents use to pass work to each other.</p>
       <div class="notes" id="handoff" tabindex="0"></div>
     </section>
   </div>
@@ -201,14 +210,25 @@ function notes(md) {
 let wholeTask = false;
 $('more').onclick = () => { wholeTask = !wholeTask; $('goal').classList.toggle('full', wholeTask); $('more').textContent = wholeTask ? 'Show less' : 'Show full task'; };
 
+// The relay's reason for a switch, in plain words.
+function because(reason, from) {
+  let m;
+  if ((m = reason.match(/^usage (\d+)% reached the (\d+)% threshold/))) return `${from} had used ${m[1]}% of its limit (it switches at ${m[2]}%)`;
+  if (/^test mode/.test(reason)) return 'test mode switches agent after every step';
+  if (/^limit error/.test(reason)) return `${from} hit its usage limit in the middle of the step`;
+  if ((m = reason.match(/^timed out after (.+)$/))) return `${from} spent more than ${m[1]} on one step and was stopped`;
+  if (/^failed twice/.test(reason)) return `${from} failed twice in a row`;
+  return reason;
+}
+
 function headline(d) {
   const s = d.state;
   const live = d.running;
   if (s.status === 'done') return ['Finished', ''];
   if (!live && (s.status === 'running' || s.status === 'sleeping')) return ['Stopped unexpectedly', 'halt'];
   if (s.status === 'running') return [s.active ? `${s.active} is working on step ${s.step}` : 'Starting', 'live'];
-  if (s.status === 'sleeping') return [`Every agent is out of quota. Resumes ${when(s.sleepUntil, d.now)}`, 'rest'];
-  return [{ stopped: 'Stopped by you', failed: 'Stopped: every agent failed', stalled: 'Stopped: three steps changed nothing', 'max-steps': 'Stopped at the step limit' }[s.status] || s.status, 'halt'];
+  if (s.status === 'sleeping') return [`All agents have hit their limits. Starts again ${when(s.sleepUntil, d.now)}`, 'rest'];
+  return [{ stopped: 'Stopped by you', failed: 'Stopped: every agent failed', stalled: 'Stopped: three steps in a row changed nothing', 'max-steps': 'Stopped: reached the maximum number of steps' }[s.status] || s.status, 'halt'];
 }
 
 function render(d) {
@@ -224,10 +244,12 @@ function render(d) {
   if ($('goal').textContent !== s.goal) $('goal').textContent = s.goal;
   $('more').hidden = !wholeTask && $('goal').scrollHeight <= $('goal').clientHeight + 1;
   document.title = `${text} · Cerebral`;
-  const steps = `${s.step} step${s.step === 1 ? '' : 's'}`;
-  const ran = s.startedAt && d.running ? `Running for ${ago(d.now - s.startedAt)}, ` : '';
-  $('sub').textContent = `${ran}${steps} on branch ${s.branch}${s.testMode ? ', test mode (a handoff after every step)' : `, handing off at ${s.threshold}% usage`}`;
-  $('track').hidden = $('below').hidden = false;
+  const steps = `${s.step} step${s.step === 1 ? '' : 's'} so far`;
+  const ran = s.startedAt && d.running ? `Started ${ago(d.now - s.startedAt)} ago. ` : '';
+  const rule = s.testMode ? 'Test mode: switches agent after every step.' : `Switches to the next agent when one has used ${s.threshold}% of its limit.`;
+  const cont = !d.running && s.status !== 'done' ? ' To continue, run: cerebral resume' : '';
+  $('sub').textContent = `${ran}${steps[0].toUpperCase()}${steps.slice(1)}. ${rule} Work is saved on branch ${s.branch}.${cont}`;
+  $('track').hidden = $('below').hidden = $('intro').hidden = false;
 
   const color = (name) => `var(--a${Math.max(0, s.order.indexOf(name)) % 5})`;
   const row = (name) => s.order.indexOf(name) + 1;
@@ -244,21 +266,21 @@ function render(d) {
     const lane = el('div');
     lane.style.setProperty('--c', color(name));
     const who = el('div', 'who');
-    who.append(el('span', 'name', name), el('span', 'state' + (active ? ' on' : ''), active ? 'Running now' : resting ? 'Out of quota' : ''));
+    who.append(el('span', 'name', name), el('span', 'state' + (active ? ' on' : ''), active ? 'Working now' : resting ? 'Waiting for its limit to reset' : ''));
     const meter = el('div', 'meter');
-    if (u.pct == null) meter.append(el('span', '', 'No usage reading yet'));
+    if (u.pct == null) meter.append(el('span', '', 'Usage not known yet'));
     else {
       const pct = Math.min(100, u.pct);
       const bar = el('i');
       const fill = el('u', !s.testMode && pct >= s.threshold ? 'over' : !s.testMode && pct >= s.threshold * 0.8 ? 'near' : '');
       fill.style.width = pct + '%';
       bar.append(fill);
-      meter.append(el('b', '', pct + '%'), bar);
+      meter.append(el('b', '', pct + '%'), el('span', 'of', 'of limit used'), bar);
     }
     const reset = resting ? a.exhaustedUntil : u.resetsAt;
-    const note = a.modelFallback ? `Model "${a.modelFallback}" was rejected; using the default`
-      : reset ? `${resting ? 'Back' : 'Resets'} ${when(reset, d.now)} (${until(reset, d.now)})`
-      : u.pct == null ? '' : `Read from the ${SOURCE[u.source] || 'last run'}`;
+    const note = a.modelFallback ? `Model "${a.modelFallback}" was not accepted; using this agent's default model`
+      : reset ? `${resting ? 'Can work again' : 'Limit resets'} ${when(reset, d.now)} (${until(reset, d.now)})`
+      : u.pct == null ? '' : `Usage read from its ${SOURCE[u.source] || 'last run'}`;
     lane.append(who, meter, el('div', 'note', note));
     lanes.append(lane);
   }
@@ -297,7 +319,7 @@ function render(d) {
   const hist = $('history');
   hist.replaceChildren();
   if (!d.handoffs.length) {
-    hist.append(el('p', 'empty', s.status === 'done' ? 'None. One agent finished the whole task inside its limit.' : 'None yet. The first agent is still inside its limit.'));
+    hist.append(el('p', 'empty', s.status === 'done' ? 'None. One agent finished the whole task within its limit.' : `None yet. ${s.active || 'The first agent'} is still within its limit.`));
   } else {
     const list = el('ol', 'passes');
     for (const h of d.handoffs) {
@@ -305,18 +327,18 @@ function render(d) {
       const swap = el('div', 'swap');
       const from = el('span', '', h.from);
       from.style.setProperty('--c', color(h.from));
-      swap.append(from, el('em', '', 'to'));
+      swap.append(from, el('em', '', 'handed over to'));
       if (h.to) { const to = el('span', '', h.to); to.style.setProperty('--c', color(h.to)); swap.append(to); }
-      else swap.append('nobody yet');
-      const why = el('div', 'why', `After step ${h.step}: ${h.reason}. `);
-      if (h.commit) why.append('Commit ', el('code', '', h.commit));
+      else swap.append('nobody yet (all agents at their limits)');
+      const why = el('div', 'why', `After step ${h.step}, because ${because(h.reason, h.from)}. `);
+      if (h.commit) why.append('Saved as commit ', el('code', '', h.commit), '.');
       li.append(el('div', 'when', when(Date.parse(h.ts), d.now)), swap, why);
       list.append(li);
     }
     hist.append(list);
   }
 
-  const md = d.handoffMd || 'HANDOFF.md has not been written yet.';
+  const md = d.handoffMd || 'The agents have not written any notes yet.';
   if (md !== lastNotes) { lastNotes = md; $('handoff').replaceChildren(...notes(md)); }
 }
 
