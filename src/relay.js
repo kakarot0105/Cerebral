@@ -108,6 +108,9 @@ ${goal}
 ## Decisions
 (none yet)
 
+## Ruled out
+(nothing yet)
+
 ## How to run tests
 (unknown yet)
 
@@ -117,23 +120,25 @@ ${goal}
 ## Relay log
 `;
 
-export const stepPrompt = (goal) => `You are one agent in a relay of coding agents working on this repository. Another agent may take over after you at any time, with no memory of your session. HANDOFF.md is the only shared memory, so read HANDOFF.md and continue.
+export const stepPrompt = (goal, extra = '') => `You are one agent in a relay of coding agents working on this repository. Another agent may take over after you at any time, with no memory of your session. HANDOFF.md is the only shared memory, so read HANDOFF.md and continue.
 
 Goal: ${goal}
 
 Do this now:
-1. Read HANDOFF.md.
+1. Read HANDOFF.md, including "Decisions" and "Ruled out". Do not redo or undo earlier work, and do not retry an approach listed under "Ruled out" unless you record why it is worth another try. If the notes are not enough, the full output of every earlier step is in .relay/logs/ (one file per step).
 2. If "Next steps" is empty or a placeholder, break the goal into small concrete steps and write them there.
 3. Do exactly ONE step: the first one under "Next steps". Run the tests if there are any.
 4. Update HANDOFF.md so that an agent with no memory of your session can continue without re-discovering anything:
    - move that step to "Done", naming the files you changed;
    - correct "Next steps", each one concrete enough to act on;
    - record every choice you made and why under "Decisions";
+   - under "Ruled out" list every approach you tried or considered and rejected, and why, so nobody retries a dead end;
    - keep "How to run tests" accurate, with the exact commands;
-   - under "Notes for the next agent" write what you learned that is not obvious from the code: where things live, pitfalls, things you tried that failed, anything left half-finished.
+   - under "Notes for the next agent" write what you learned that is not obvious from the code: where things live, pitfalls, anything left half-finished.
+   Add to these sections; never delete what earlier agents wrote under "Done", "Decisions" or "Ruled out".
 5. If nothing is left to do, change the status line to "STATUS: DONE".
 
-Then stop. Do not commit, push or switch branches; the relay does that. Do not edit the "Relay log" section.`;
+Then stop. Do not commit, push or switch branches; the relay does that. Do not edit the "Relay log" section.${extra ? `\n\n${extra}` : ''}`;
 
 const isDone = (file) => /^STATUS:\s*DONE\b/im.test(fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '');
 
@@ -241,7 +246,8 @@ export async function runRelay({ task, repo, config = loadConfig(), testMode = f
       log(`Step ${state.step}: ${name} is working.`);
       const out = fs.createWriteStream(path.join(p.logs, `${String(state.step).padStart(3, '0')}-${name}.log`));
       current = agents[name];
-      const res = await current.start(stepPrompt(state.goal), repo, { timeoutMs: config.stepTimeoutMinutes * 6e4, log: out });
+      const notesBefore = fs.readFileSync(p.handoff, 'utf8');
+      const res = await current.start(stepPrompt(state.goal, config.extraInstructions), repo, { timeoutMs: config.stepTimeoutMinutes * 6e4, log: out });
       current = null;
       out.end();
       if (res.droppedModel) {
@@ -250,6 +256,14 @@ export async function runRelay({ task, repo, config = loadConfig(), testMode = f
         appendRelayLog(p.handoff, `${iso(Date.now())}: ${name} rejected the model "${res.droppedModel}" from the relay config; running on its default model until the config is fixed.`);
       }
 
+      // Guard the shared memory: if an agent deleted or gutted HANDOFF.md, put
+      // the previous version back so the next agent does not start blind.
+      const notesAfter = fs.existsSync(p.handoff) ? fs.readFileSync(p.handoff, 'utf8') : '';
+      if (!/^## Goal/m.test(notesAfter) || notesAfter.length < notesBefore.length / 2) {
+        fs.writeFileSync(p.handoff, notesBefore);
+        log(`${name} removed or gutted HANDOFF.md; the previous version was restored.`);
+        appendRelayLog(p.handoff, `${iso(Date.now())}: ${name} removed or gutted HANDOFF.md during step ${state.step}; the previous version was restored. Check the working tree before continuing.`);
+      }
       const ok = res.exitCode === 0 && !res.timedOut && !res.limitHit;
       const sha = commit(repo, `relay(${name}): step ${state.step}${ok ? '' : ' interrupted (wip)'}`);
       const u = agents[name].usage();

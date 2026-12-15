@@ -10,6 +10,13 @@ const event = (status) => console.log(JSON.stringify({
   rate_limit_info: { status, resetsAt, unifiedWindows: { five_hour: { utilization: Number(util), resetsAt, status } } },
 }));
 
+function once(tag) {
+  const marker = `.relay/fake-${name}-${tag}`;
+  if (fs.existsSync(marker)) return false;
+  fs.writeFileSync(marker, '1');
+  return true;
+}
+
 function limitedThisTime() {
   if (mode === 'limit') return true;
   if (mode !== 'limit-once') return false;
@@ -22,6 +29,8 @@ function limitedThisTime() {
 if (mode === 'badmodel' && process.argv.includes('--model')) {
   console.log(JSON.stringify({ type: 'result', is_error: true, result: "There's an issue with the selected model (old-1). It may not exist or you may not have access to it." }));
   process.exit(1);
+} else if (mode === 'clobber-once' && once('clobber')) {
+  fs.writeFileSync('HANDOFF.md', 'oops\n');
 } else if (mode === 'hang') {
   setInterval(() => {}, 1000);
 } else if (mode === 'stream-limit') {

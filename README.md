@@ -50,7 +50,8 @@ Options: `--order claude,codex`, `--threshold 90`, `--port 5000`,
 ## How it works
 
 - The relay creates a branch `cerebral/<timestamp>` in the target repo and a
-  `HANDOFF.md` with the goal, done, next steps, decisions and how to run tests.
+  `HANDOFF.md` with the goal, done, next steps, decisions (with reasons),
+  ruled-out approaches, how to run tests and notes for the next agent.
 - Each agent run does exactly one step from `HANDOFF.md`, updates the file and
   exits. The relay commits after every step.
 - After each step the relay reads the agent's usage. At the threshold (95% by
@@ -60,6 +61,14 @@ Options: `--order claude,codex`, `--threshold 90`, `--port 5000`,
 - After the last agent it returns to the first one whose limit has reset. If
   all are exhausted it sleeps until the earliest reset.
 - The relay stops when `HANDOFF.md` says `STATUS: DONE`.
+- If an agent deletes or guts `HANDOFF.md`, the relay restores the previous
+  version and notes it in the Relay log. Every step is also a git commit, so
+  nothing an agent overwrites is lost.
+- Each step's full agent output is kept in `.relay/logs/`, and agents are told
+  to look there when the notes are not enough.
+- `"extraInstructions"` in the config is appended to every agent's prompt, for
+  example to point agents at a transcript search tool such as
+  [tx](https://github.com/chad-loder/tx-rs).
 - If a CLI rejects the model named in the config (renamed or retired), the
   relay retries that agent without `--model`, so it runs on the CLI's own
   default, and notes it in the Relay log and on the dashboard.
