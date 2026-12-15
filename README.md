@@ -61,6 +61,9 @@ Options: `--order claude,codex`, `--threshold 90`, `--port 5000`,
 - After the last agent it returns to the first one whose limit has reset. If
   all are exhausted it sleeps until the earliest reset.
 - The relay stops when `HANDOFF.md` says `STATUS: DONE`.
+- If an agent is cut off mid-step (limit, timeout or crash), the relay commits
+  the partial work as "interrupted (wip)" and tells the next agent to check
+  `git status` and that commit's diff before doing anything else.
 - If an agent deletes or guts `HANDOFF.md`, the relay restores the previous
   version and notes it in the Relay log. Every step is also a git commit, so
   nothing an agent overwrites is lost.

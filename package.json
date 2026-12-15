@@ -1,6 +1,6 @@
 {
   "name": "cerebral",
-  "version": "2.1.0",
+  "version": "2.1.1",
   "description": "Agent relay: when one coding agent nears its usage limit, the next one continues the same work.",
   "type": "module",
   "license": "MIT",

@@ -26,7 +26,16 @@ function limitedThisTime() {
   return true;
 }
 
-if (mode === 'badmodel' && process.argv.includes('--model')) {
+if (process.argv.join(' ').includes('was cut off before it finished')) {
+  fs.writeFileSync('.relay/fake-saw-cutoff', process.argv.join(' '));
+}
+
+if (mode === 'cutoff-once' && once('cutoff')) {
+  fs.mkdirSync('work', { recursive: true });
+  fs.writeFileSync('work/partial.txt', 'half an edit\n');
+  console.error('Error: usage limit reached. Try again in 2 seconds.');
+  process.exit(1);
+} else if (mode === 'badmodel' && process.argv.includes('--model')) {
   console.log(JSON.stringify({ type: 'result', is_error: true, result: "There's an issue with the selected model (old-1). It may not exist or you may not have access to it." }));
   process.exit(1);
 } else if (mode === 'clobber-once' && once('clobber')) {

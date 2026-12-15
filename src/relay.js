@@ -120,9 +120,13 @@ ${goal}
 ## Relay log
 `;
 
-export const stepPrompt = (goal, extra = '') => `You are one agent in a relay of coding agents working on this repository. Another agent may take over after you at any time, with no memory of your session. HANDOFF.md is the only shared memory, so read HANDOFF.md and continue.
+const cutOffNote = (c) => c ? `
 
-Goal: ${goal}
+IMPORTANT: the previous step (step ${c.step}, by ${c.agent}) was cut off before it finished (${c.reason}). HANDOFF.md still describes the state before that step. ${c.commit ? `Whatever it had changed was committed as ${c.commit}, marked "interrupted (wip)"` : 'It left no file changes'}. Before anything else, run \`git status\`${c.commit ? ` and \`git show ${c.commit}\`` : ''} and read the end of .relay/logs/ for that step. Then either finish that half-done work or undo it, bring HANDOFF.md in line with what is really in the repo, and only then carry on.` : '';
+
+export const stepPrompt = (goal, extra = '', cutOff = null) => `You are one agent in a relay of coding agents working on this repository. Another agent may take over after you at any time, with no memory of your session. HANDOFF.md is the only shared memory, so read HANDOFF.md and continue.
+
+Goal: ${goal}${cutOffNote(cutOff)}
 
 Do this now:
 1. Read HANDOFF.md, including "Decisions" and "Ruled out". Do not redo or undo earlier work, and do not retry an approach listed under "Ruled out" unless you record why it is worth another try. If the notes are not enough, the full output of every earlier step is in .relay/logs/ (one file per step).
@@ -247,7 +251,7 @@ export async function runRelay({ task, repo, config = loadConfig(), testMode = f
       const out = fs.createWriteStream(path.join(p.logs, `${String(state.step).padStart(3, '0')}-${name}.log`));
       current = agents[name];
       const notesBefore = fs.readFileSync(p.handoff, 'utf8');
-      const res = await current.start(stepPrompt(state.goal, config.extraInstructions), repo, { timeoutMs: config.stepTimeoutMinutes * 6e4, log: out });
+      const res = await current.start(stepPrompt(state.goal, config.extraInstructions, state.interrupted), repo, { timeoutMs: config.stepTimeoutMinutes * 6e4, log: out });
       current = null;
       out.end();
       if (res.droppedModel) {
@@ -266,6 +270,11 @@ export async function runRelay({ task, repo, config = loadConfig(), testMode = f
       }
       const ok = res.exitCode === 0 && !res.timedOut && !res.limitHit;
       const sha = commit(repo, `relay(${name}): step ${state.step}${ok ? '' : ' interrupted (wip)'}`);
+      // Tell whoever runs next that this step was cut off, and where its partial work is.
+      state.interrupted = ok ? null : {
+        agent: name, step: state.step, commit: sha || null,
+        reason: res.limitHit ? 'usage limit' : res.timedOut ? 'timeout' : `exit code ${res.exitCode}`,
+      };
       const u = agents[name].usage();
       a.status = res.limitHit ? 'limited' : 'idle';
       a.usage = u;
