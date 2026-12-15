@@ -151,6 +151,19 @@ test('a gutted HANDOFF.md is restored and the relay carries on', async () => {
   assert.match(md, /removed or gutted HANDOFF.md during step 1/);
 });
 
+test('after a mid-edit cutoff the next agent is pointed at the partial commit', async () => {
+  const repo = tempRepo();
+  const state = await runRelay({ task: 'two steps', repo, log: () => {}, config: config({ a: ['cutoff-once', 0.1], b: ['ok', 0.1] }, 2) });
+  assert.equal(state.status, 'done');
+  assert.equal(state.interrupted, null);
+  const wip = git(repo, 'log', '--format=%h %s', '--grep=interrupted (wip)').split(' ')[0];
+  assert.match(git(repo, 'show', '--stat', wip), /work\/partial\.txt/);
+  const prompt = fs.readFileSync(path.join(repo, '.relay', 'fake-saw-cutoff'), 'utf8');
+  assert.match(prompt, /step 1, by a\) was cut off before it finished \(usage limit\)/);
+  assert.ok(prompt.includes(`git show ${wip}`));
+  assert.doesNotMatch(stepPrompt('g'), /was cut off/);
+});
+
 test('extra instructions from the config reach the agent prompt', () => {
   assert.match(stepPrompt('g', 'Use tx to search earlier sessions.'), /Use tx to search earlier sessions\.$/);
   assert.match(stepPrompt('g'), /Ruled out/);
