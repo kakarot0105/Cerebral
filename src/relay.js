@@ -170,7 +170,7 @@ export async function runRelay({ task, repo, config = loadConfig(), testMode = f
     const threshold = config.threshold;
     const order = config.order;
     state = resume ? prev : { goal: task, step: 0, agents: {}, startedAt: Date.now(),
-      branch: config.branch || `relay/${iso(Date.now()).replace(/[-:]/g, '').slice(0, 15)}` };
+      branch: config.branch || `cerebral/${iso(Date.now()).replace(/[-:]/g, '').slice(0, 15)}` };
     Object.assign(state, { repo, order, threshold, testMode, status: 'running', done: false, pid: process.pid, sleepUntil: null });
 
     const agents = {};

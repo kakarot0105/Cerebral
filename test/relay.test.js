@@ -67,7 +67,7 @@ test('relays through three agents at the usage threshold', async () => {
 
   assert.equal(state.status, 'done');
   assert.equal(state.step, 3);
-  assert.match(state.branch, /^relay\//);
+  assert.match(state.branch, /^cerebral\//);
   assert.equal(git(repo, 'rev-parse', '--abbrev-ref', 'HEAD'), state.branch);
   const h = handoffs(repo);
   assert.deepEqual(h.map((x) => `${x.from}>${x.to}`), ['a>b', 'b>c']);
@@ -203,6 +203,6 @@ test('dashboard serves the page and the state', async () => {
   assert.equal(data.state.status, 'done');
   assert.equal(data.state.agents.a.usage.pct, 30);
   assert.match(data.handoffMd, /STATUS: DONE/);
-  assert.match(await (await fetch(base)).text(), /Agent relay/);
+  assert.match(await (await fetch(base)).text(), /Cerebral/);
   server.close();
 });

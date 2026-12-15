@@ -4,7 +4,7 @@
   "description": "Agent relay: when one coding agent nears its usage limit, the next one continues the same work.",
   "type": "module",
   "license": "MIT",
-  "bin": { "relay": "bin/relay.js" },
+  "bin": { "cerebral": "bin/cerebral.js" },
   "engines": { "node": ">=20" },
   "scripts": {
     "test": "node --test test/relay.test.js"
