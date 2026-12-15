@@ -51,6 +51,13 @@ function checkout(repo, branch) {
   git(repo, 'checkout', '-q', ...(exists ? [branch] : ['-b', branch]));
 }
 
+// "bin" may be a list of candidates: the first absolute path that exists
+// wins, otherwise the first plain command name (looked up on PATH).
+export function resolveBin(bin) {
+  const list = [].concat(bin);
+  return list.find((b) => path.isAbsolute(b) && fs.existsSync(b)) || list.find((b) => !path.isAbsolute(b)) || list[0];
+}
+
 const readJson = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; } };
 
 function writeJson(file, data) {
@@ -163,7 +170,7 @@ export async function runRelay({ task, repo, config = loadConfig(), testMode = f
     const threshold = config.threshold;
     const order = config.order;
     state = resume ? prev : { goal: task, step: 0, agents: {}, startedAt: Date.now(),
-      branch: config.branch || `relay/${iso(Date.now()).replace(/[-:]/g, '').slice(0, 15)}` };
+      branch: config.branch || `cerebral/${iso(Date.now()).replace(/[-:]/g, '').slice(0, 15)}` };
     Object.assign(state, { repo, order, threshold, testMode, status: 'running', done: false, pid: process.pid, sleepUntil: null });
 
     const agents = {};
@@ -171,7 +178,7 @@ export async function runRelay({ task, repo, config = loadConfig(), testMode = f
       const cfg = config.agents[name];
       const adapter = ADAPTERS[cfg?.type || name];
       if (!cfg || !adapter) throw new Error(`No adapter configured for agent "${name}".`);
-      const agent = new CliAgent(name, cfg, adapter);
+      const agent = new CliAgent(name, { ...cfg, bin: resolveBin(cfg.bin) }, adapter);
       const old = state.agents[name] || {};
       Object.assign(agent._usage, old.usage);
       state.agents[name] = { status: 'idle', steps: old.steps || 0, exhaustedUntil: old.exhaustedUntil || null,

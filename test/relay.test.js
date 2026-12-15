@@ -9,7 +9,7 @@ import { CliAgent, LIMIT_RE, parseRetryAfter } from '../src/agent.js';
 import claude, { parseRateLimit } from '../src/adapters/claude.js';
 import { parseRateLimits } from '../src/adapters/codex.js';
 import { parseUsage } from '../src/adapters/agy.js';
-import { acquireLock, loadConfig, paths, runRelay } from '../src/relay.js';
+import { acquireLock, loadConfig, paths, resolveBin, runRelay } from '../src/relay.js';
 import { startDashboard } from '../src/dashboard.js';
 
 const FAKE = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fake-agent.js');
@@ -67,7 +67,7 @@ test('relays through three agents at the usage threshold', async () => {
 
   assert.equal(state.status, 'done');
   assert.equal(state.step, 3);
-  assert.match(state.branch, /^relay\//);
+  assert.match(state.branch, /^cerebral\//);
   assert.equal(git(repo, 'rev-parse', '--abbrev-ref', 'HEAD'), state.branch);
   const h = handoffs(repo);
   assert.deepEqual(h.map((x) => `${x.from}>${x.to}`), ['a>b', 'b>c']);
@@ -148,6 +148,12 @@ test('stops when every agent is broken', async () => {
   assert.equal(fs.existsSync(paths(repo).lock), false);
 });
 
+test('bin candidates: an existing absolute path wins, else the command name', () => {
+  assert.equal(resolveBin('codex'), 'codex');
+  assert.equal(resolveBin(['/nonexistent/codex', 'codex']), 'codex');
+  assert.equal(resolveBin([process.execPath, 'codex']), process.execPath);
+});
+
 test('only one relay can hold the lock; a dead holder is replaced', () => {
   const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'relay-lock-')), 'lock');
   const release = acquireLock(file);
@@ -197,6 +203,6 @@ test('dashboard serves the page and the state', async () => {
   assert.equal(data.state.status, 'done');
   assert.equal(data.state.agents.a.usage.pct, 30);
   assert.match(data.handoffMd, /STATUS: DONE/);
-  assert.match(await (await fetch(base)).text(), /Agent relay/);
+  assert.match(await (await fetch(base)).text(), /Cerebral/);
   server.close();
 });

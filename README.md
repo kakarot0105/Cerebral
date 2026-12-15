@@ -10,20 +10,37 @@ and their existing login:
 
 The order is configurable. The relay never reads or reuses stored credentials.
 
-## Use
+## Install
 
-Needs Node 20 or newer and git. No dependencies to install.
+Needs macOS or Linux, Node 20 or newer and git. The relay itself has no
+dependencies.
 
 ```bash
-node bin/relay.js run "Add input validation to the signup form" --repo ~/code/myapp
+git clone https://github.com/kakarot0105/Cerebral.git
+cd Cerebral
+npm link        # optional: makes the `cerebral` command available everywhere
+```
+
+Install and sign in to the agent CLIs you want to use, each with its own
+account: `claude`, `agy`, `codex`. The relay uses whichever logins already
+exist and skips an agent whose CLI is missing or fails. To use fewer agents,
+set `"order"` in `relay.config.json` or pass `--order claude,codex`.
+
+`"bin"` in the config can be a command name or a list of candidates; the
+first absolute path that exists is used, otherwise the command on your PATH.
+
+## Use
+
+```bash
+node bin/cerebral.js run "Add input validation to the signup form" --repo ~/code/myapp
 ```
 
 While it runs, the dashboard is at http://127.0.0.1:4317.
 
 ```bash
-node bin/relay.js resume --repo ~/code/myapp      # continue an unfinished relay
-node bin/relay.js status --repo ~/code/myapp      # one-line summary per agent
-node bin/relay.js dashboard --repo ~/code/myapp   # dashboard only
+node bin/cerebral.js resume --repo ~/code/myapp      # continue an unfinished relay
+node bin/cerebral.js status --repo ~/code/myapp      # one-line summary per agent
+node bin/cerebral.js dashboard --repo ~/code/myapp   # dashboard only
 ```
 
 Options: `--order claude,codex`, `--threshold 90`, `--port 5000`,
@@ -31,7 +48,7 @@ Options: `--order claude,codex`, `--threshold 90`, `--port 5000`,
 
 ## How it works
 
-- The relay creates a branch `relay/<timestamp>` in the target repo and a
+- The relay creates a branch `cerebral/<timestamp>` in the target repo and a
   `HANDOFF.md` with the goal, done, next steps, decisions and how to run tests.
 - Each agent run does exactly one step from `HANDOFF.md`, updates the file and
   exits. The relay commits after every step.
@@ -79,10 +96,31 @@ target repo without asking. Codex runs with `--sandbox workspace-write`
 and `agy` with `--mode auto --sandbox` (`--mode accept-edits` blocks shell
 commands in headless mode).
 
+## Start it from inside Claude Code
+
+Save this as `~/.claude/commands/cerebral.md` to get a `/cerebral <task>` command
+(it assumes you ran `npm link`):
+
+```markdown
+---
+description: Run the agent relay on a task in the current repo
+argument-hint: <task> | status | resume
+---
+Arguments: $ARGUMENTS
+
+- `status`: run `cerebral status --repo .` and report the output.
+- `resume`: start `cerebral resume --repo .` as a background command.
+- Otherwise: check that `git status --porcelain` is empty (stop and say so if
+  not), then start `cerebral run "<task>" --repo .` as a background command.
+
+Then tell the user the dashboard is at http://127.0.0.1:4317. Do not do the
+task yourself or edit files in this repo while the relay runs.
+```
+
 ## Files
 
 ```
-bin/relay.js           command line
+bin/cerebral.js        command line
 src/relay.js           relay loop, lock, git, HANDOFF.md
 src/agent.js           runs any agent CLI: start, stop, status, usage
 src/adapters/*.js      per agent: command line and usage parsing
@@ -106,7 +144,7 @@ agents, limit-error fallback, sleep until reset, timeout, lock and dashboard.
 step, to prove the relay end to end on a small task:
 
 ```bash
-node bin/relay.js run "Create hello.txt, then bye.txt, then done.txt, one per step" --repo /path/to/scratch-repo --test
+node bin/cerebral.js run "Create hello.txt, then bye.txt, then done.txt, one per step" --repo /path/to/scratch-repo --test
 ```
 
 ## License

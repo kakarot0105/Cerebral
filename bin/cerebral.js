@@ -3,12 +3,12 @@ import path from 'node:path';
 import { loadConfig, runRelay } from '../src/relay.js';
 import { snapshot, startDashboard } from '../src/dashboard.js';
 
-const HELP = `Agent relay
+const HELP = `Cerebral: agent relay
 
-  relay run "<task>" [options]   Start a relay on a task (or resume the same task)
-  relay resume [options]         Continue the unfinished relay in the repo
-  relay dashboard [options]      Serve the dashboard only
-  relay status [options]         Print the current state
+  cerebral run "<task>" [options]   Start a relay on a task (or resume the same task)
+  cerebral resume [options]         Continue the unfinished relay in the repo
+  cerebral dashboard [options]      Serve the dashboard only
+  cerebral status [options]         Print the current state
 
 Options
   --repo <path>       Target git repository (default: current folder)
@@ -42,7 +42,7 @@ try {
   const config = loadConfig(opts.config, overrides);
   if (cmd === 'run' || cmd === 'resume') {
     const task = cmd === 'run' ? rest.join(' ').trim() : undefined;
-    if (cmd === 'run' && !task) throw new Error('Give the task in quotes: relay run "<task>"');
+    if (cmd === 'run' && !task) throw new Error('Give the task in quotes: cerebral run "<task>"');
     let server = null;
     if (!opts['no-dashboard']) {
       try {
