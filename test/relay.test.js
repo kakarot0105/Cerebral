@@ -9,7 +9,7 @@ import { CliAgent, LIMIT_RE, parseRetryAfter } from '../src/agent.js';
 import claude, { parseRateLimit } from '../src/adapters/claude.js';
 import { parseRateLimits } from '../src/adapters/codex.js';
 import { parseUsage } from '../src/adapters/agy.js';
-import { acquireLock, loadConfig, paths, resolveBin, runRelay } from '../src/relay.js';
+import { acquireLock, loadConfig, paths, resolveBin, runRelay, stepPrompt } from '../src/relay.js';
 import { startDashboard } from '../src/dashboard.js';
 
 const FAKE = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fake-agent.js');
@@ -137,6 +137,23 @@ test('a rejected model name falls back to the CLI default and is logged', async 
   assert.equal(log.filter((l) => l.includes('rejected the model "old-1"')).length, 1); // dropped once, stays dropped
   assert.match(fs.readFileSync(paths(repo).handoff, 'utf8'), /a rejected the model "old-1"/);
   assert.equal(fs.existsSync(paths(repo).handoffs), false); // not a handoff
+});
+
+test('a gutted HANDOFF.md is restored and the relay carries on', async () => {
+  const repo = tempRepo();
+  const log = [];
+  const state = await runRelay({ task: 'two steps', repo, log: (l) => log.push(l), config: config({ a: ['clobber-once', 0.1] }, 2) });
+  assert.equal(state.status, 'done');
+  assert.ok(log.some((l) => l.includes('previous version was restored')));
+  const md = fs.readFileSync(paths(repo).handoff, 'utf8');
+  assert.match(md, /## Goal\ntwo steps/);
+  assert.match(md, /## Ruled out/);
+  assert.match(md, /removed or gutted HANDOFF.md during step 1/);
+});
+
+test('extra instructions from the config reach the agent prompt', () => {
+  assert.match(stepPrompt('g', 'Use tx to search earlier sessions.'), /Use tx to search earlier sessions\.$/);
+  assert.match(stepPrompt('g'), /Ruled out/);
 });
 
 test('stops when every agent is broken', async () => {
