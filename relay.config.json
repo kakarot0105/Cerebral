@@ -24,7 +24,10 @@
     "agy": {
       "type": "agy",
       "bin": "agy",
-      "args": [],
+      "args": [
+        "--mode",
+        "accept-edits"
+      ],
       "pty": true
     },
     "codex": {
