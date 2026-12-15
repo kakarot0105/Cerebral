@@ -20,7 +20,9 @@
         "--allowedTools",
         "Bash,Read,Edit,Write,Glob,Grep",
         "--model",
-        "fable"
+        "fable",
+        "--effort",
+        "medium"
       ]
     },
     "agy": {
@@ -31,7 +33,7 @@
         "auto",
         "--sandbox",
         "--model",
-        "gemini-4-hydrogen-xhigh"
+        "gemini-4-hydrogen-high"
       ],
       "pty": false
     },
