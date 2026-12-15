@@ -19,7 +19,10 @@ function limitedThisTime() {
   return true;
 }
 
-if (mode === 'hang') {
+if (mode === 'badmodel' && process.argv.includes('--model')) {
+  console.log(JSON.stringify({ type: 'result', is_error: true, result: "There's an issue with the selected model (old-1). It may not exist or you may not have access to it." }));
+  process.exit(1);
+} else if (mode === 'hang') {
   setInterval(() => {}, 1000);
 } else if (mode === 'stream-limit') {
   event('rejected');

@@ -25,6 +25,10 @@ function killAll(pids, signal) {
   for (const pid of pids) { try { process.kill(pid, signal); } catch { /* already gone */ } }
 }
 
+// Wording the CLIs use when the model named with --model is not accepted.
+export const MODEL_RE =
+  /unrecognized_model|invalid model|issue with the selected model|model \S+ is not recognized|unknown model|model_not_found|model.{0,40}(does not exist|not found)/i;
+
 const UNIT_MS = { second: 1e3, minute: 6e4, hour: 36e5, day: 864e5 };
 
 // "try again in 3 hours" -> timestamp. Null when the message gives no delay.
@@ -63,8 +67,22 @@ export class CliAgent {
   }
 
   // Runs the agent on `task` inside `repo` and resolves when it exits:
-  // { exitCode, timedOut, limitHit, tail }.
-  start(task, repo, { timeoutMs = 30 * 6e4, log } = {}) {
+  // { exitCode, timedOut, limitHit, tail }. If the CLI rejects the model
+  // named in the config, the run is repeated once without --model so the CLI
+  // uses its own default; the result then carries `droppedModel`.
+  async start(task, repo, opts) {
+    let res = await this.run(task, repo, opts);
+    const args = this.cfg.args || [];
+    const i = args.indexOf('--model');
+    if (i >= 0 && res.exitCode !== 0 && !res.timedOut && !res.limitHit && MODEL_RE.test(res.tail.join('\n'))) {
+      const droppedModel = args[i + 1];
+      this.cfg = { ...this.cfg, args: args.filter((_, k) => k !== i && k !== i + 1) };
+      res = { ...(await this.run(task, repo, opts)), droppedModel };
+    }
+    return res;
+  }
+
+  run(task, repo, { timeoutMs = 30 * 6e4, log } = {}) {
     const argv = [...(this.cfg.pre || []), ...this.adapter.argv(task, this.cfg)];
     let cmd = this.cfg.bin;
     let args = argv;

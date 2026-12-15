@@ -237,6 +237,11 @@ export async function runRelay({ task, repo, config = loadConfig(), testMode = f
       const res = await current.start(stepPrompt(state.goal), repo, { timeoutMs: config.stepTimeoutMinutes * 6e4, log: out });
       current = null;
       out.end();
+      if (res.droppedModel) {
+        a.modelFallback = res.droppedModel;
+        log(`${name} rejected the model "${res.droppedModel}"; using its default model instead.`);
+        appendRelayLog(p.handoff, `${iso(Date.now())}: ${name} rejected the model "${res.droppedModel}" from the relay config; running on its default model until the config is fixed.`);
+      }
 
       const ok = res.exitCode === 0 && !res.timedOut && !res.limitHit;
       const sha = commit(repo, `relay(${name}): step ${state.step}${ok ? '' : ' interrupted (wip)'}`);

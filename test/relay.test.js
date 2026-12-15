@@ -125,6 +125,20 @@ test('test mode forces a handoff after every step', async () => {
   assert.match(h[1].reason, /test mode: forced handoff/);
 });
 
+test('a rejected model name falls back to the CLI default and is logged', async () => {
+  const repo = tempRepo();
+  const cfg = config({ a: ['badmodel', 0.1] }, 2);
+  cfg.agents.a.args = ['--model', 'old-1'];
+  const log = [];
+  const state = await runRelay({ task: 'two steps', repo, config: cfg, log: (l) => log.push(l) });
+  assert.equal(state.status, 'done');
+  assert.equal(state.step, 2);
+  assert.equal(state.agents.a.modelFallback, 'old-1');
+  assert.equal(log.filter((l) => l.includes('rejected the model "old-1"')).length, 1); // dropped once, stays dropped
+  assert.match(fs.readFileSync(paths(repo).handoff, 'utf8'), /a rejected the model "old-1"/);
+  assert.equal(fs.existsSync(paths(repo).handoffs), false); // not a handoff
+});
+
 test('stops when every agent is broken', async () => {
   const repo = tempRepo();
   const cfg = config({ a: ['ok', 0.1], b: ['ok', 0.1] }, 1);

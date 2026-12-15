@@ -94,6 +94,7 @@ function render(d) {
     card.append(top, el('div', 'pct', pct == null ? 'Unknown' : pct + '%'), bar,
       el('div', 'meta', reset ? `Resets ${time(reset)} (${until(reset, d.now)})` : 'Reset time unknown'),
       el('div', 'meta', `${a.steps || 0} step(s) · usage from ${u.source && u.source !== 'none' ? u.source.replace('-', ' ') : 'no reading yet'}`));
+    if (a.modelFallback) card.append(el('div', 'meta', `Model "${a.modelFallback}" was rejected; using the CLI default`));
     agents.append(card);
   }
 

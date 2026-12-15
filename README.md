@@ -42,6 +42,9 @@ Options: `--order claude,codex`, `--threshold 90`, `--port 5000`,
 - After the last agent it returns to the first one whose limit has reset. If
   all are exhausted it sleeps until the earliest reset.
 - The relay stops when `HANDOFF.md` says `STATUS: DONE`.
+- If a CLI rejects the model named in the config (renamed or retired), the
+  relay retries that agent without `--model`, so it runs on the CLI's own
+  default, and notes it in the Relay log and on the dashboard.
 
 ## Usage tracking
 
