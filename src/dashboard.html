@@ -32,7 +32,11 @@
   h1 { font: 700 2.6rem/1 var(--display); letter-spacing: .01em; margin: 0; }
   #status { font: 600 1.35rem/1.2 var(--display); text-align: right; }
   #status.live { color: var(--a2); } #status.rest { color: var(--warn); } #status.halt { color: var(--stop); }
-  #goal { grid-column: 1 / -1; margin: 10px 0 0; max-width: 72ch; color: var(--dim); }
+  .task { grid-column: 1 / -1; margin: 10px 0 0; max-width: 78ch; }
+  #goal { margin: 0; color: var(--dim); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+  #goal.full { display: block; white-space: pre-wrap; max-height: 50vh; overflow: auto; padding: 12px 14px; background: var(--surface); border: 1px solid var(--rule); border-radius: 10px; font-size: .9375rem; }
+  #more { margin: 6px 0 0; padding: 0; border: 0; background: none; color: var(--a3); font: 600 .875rem var(--text); cursor: pointer; }
+  #more:hover { text-decoration: underline; } #more:focus-visible { outline: 2px solid var(--a3); outline-offset: 3px; border-radius: 3px; }
   #sub { grid-column: 1 / -1; margin: 2px 0 0; color: var(--dim); font-size: .875rem; overflow-wrap: anywhere; }
 
   h2 { font: 600 1.35rem/1.2 var(--display); margin: 0 0 12px; }
@@ -79,9 +83,15 @@
   .why { grid-column: 2; font-size: .875rem; color: var(--dim); }
   .why code { font: .8125rem var(--code); }
   .empty { color: var(--dim); max-width: 46ch; }
-  pre { margin: 0; padding: 18px 20px; max-height: 70vh; overflow: auto; background: var(--surface); border: 1px solid var(--rule); border-radius: 14px;
-    white-space: pre-wrap; overflow-wrap: anywhere; font: .8125rem/1.6 var(--code); }
-  pre:focus-visible, .course:focus-visible { outline: 2px solid var(--a3); outline-offset: 2px; }
+  .notes { padding: 4px 20px 18px; max-height: 70vh; overflow: auto; background: var(--surface); border: 1px solid var(--rule); border-radius: 14px; overflow-wrap: anywhere; font-size: .9375rem; }
+  .notes h3 { font: 600 1.1rem/1.2 var(--display); margin: 18px 0 6px; padding-top: 14px; border-top: 1px solid var(--rule); }
+  .notes h3:first-child { border-top: 0; padding-top: 0; }
+  .notes p { margin: 4px 0; color: var(--dim); }
+  .notes ul { margin: 4px 0; padding-left: 1.2em; } .notes li { margin: 3px 0; }
+  .notes li.sub { margin-left: 1.2em; color: var(--dim); }
+  .notes code { font: .8125rem var(--code); background: var(--field); padding: 1px 5px; border-radius: 4px; }
+  .notes .mark { display: inline-block; margin-top: 14px; padding: 3px 10px; border-radius: 999px; font: 600 .875rem var(--display); background: var(--field); color: var(--a2); }
+  .notes:focus-visible, .course:focus-visible { outline: 2px solid var(--a3); outline-offset: 2px; }
 
   @media (max-width: 760px) {
     main { padding: 24px 14px 56px; }
@@ -99,7 +109,10 @@
   <header>
     <h1>Cerebral</h1>
     <div id="status" role="status">Loading</div>
-    <p id="goal"></p>
+    <div class="task">
+      <p id="goal"></p>
+      <button id="more" type="button" hidden>Show full task</button>
+    </div>
     <p id="sub"></p>
   </header>
 
@@ -121,7 +134,7 @@
     </section>
     <section>
       <h2>HANDOFF.md</h2>
-      <pre id="handoff" tabindex="0"></pre>
+      <div class="notes" id="handoff" tabindex="0"></div>
     </section>
   </div>
 </main>
@@ -153,6 +166,41 @@ function legsOf(s, passes) {
   return out;
 }
 
+const ago = (ms) => { const m = Math.max(0, Math.round(ms / 60000)); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`; };
+
+// Text with `code` spans, built as nodes so nothing in the notes runs as HTML.
+function inline(node, text) {
+  text.split(/(`[^`]+`)/).forEach((part) => {
+    if (part.length > 2 && part[0] === '`' && part[part.length - 1] === '`') node.append(el('code', '', part.slice(1, -1)));
+    else if (part) node.append(part.replace(/\*\*/g, ''));
+  });
+  return node;
+}
+
+// HANDOFF.md as headings, lists and paragraphs.
+function notes(md) {
+  const out = [];
+  let list = null;
+  for (const raw of md.split('\n')) {
+    const line = raw.trimEnd();
+    const item = line.match(/^(\s*)(?:[-*]|\d+\.)\s+(.*)$/);
+    if (item) {
+      if (!list) { list = el('ul'); out.push(list); }
+      list.append(inline(el('li', item[1].length >= 2 ? 'sub' : ''), item[2]));
+      continue;
+    }
+    list = null;
+    if (!line.trim() || /^#\s/.test(line)) continue;
+    if (/^#{2,}\s/.test(line)) out.push(el('h3', '', line.replace(/^#+\s*/, '')));
+    else if (/^STATUS:/i.test(line)) out.push(el('div', 'mark', line.replace(/^STATUS:\s*/i, '').toLowerCase().replace(/^./, (c) => c.toUpperCase())));
+    else out.push(inline(el('p'), line));
+  }
+  return out;
+}
+
+let wholeTask = false;
+$('more').onclick = () => { wholeTask = !wholeTask; $('goal').classList.toggle('full', wholeTask); $('more').textContent = wholeTask ? 'Show less' : 'Show full task'; };
+
 function headline(d) {
   const s = d.state;
   const live = d.running;
@@ -173,9 +221,12 @@ function render(d) {
   const [text, tone] = headline(d);
   $('status').textContent = text;
   $('status').className = tone;
-  $('goal').textContent = s.goal;
+  if ($('goal').textContent !== s.goal) $('goal').textContent = s.goal;
+  $('more').hidden = !wholeTask && $('goal').scrollHeight <= $('goal').clientHeight + 1;
+  document.title = `${text} · Cerebral`;
   const steps = `${s.step} step${s.step === 1 ? '' : 's'}`;
-  $('sub').textContent = `${steps} on branch ${s.branch}${s.testMode ? ', test mode (a handoff after every step)' : `, handing off at ${s.threshold}% usage`}`;
+  const ran = s.startedAt && d.running ? `Running for ${ago(d.now - s.startedAt)}, ` : '';
+  $('sub').textContent = `${ran}${steps} on branch ${s.branch}${s.testMode ? ', test mode (a handoff after every step)' : `, handing off at ${s.threshold}% usage`}`;
   $('track').hidden = $('below').hidden = false;
 
   const color = (name) => `var(--a${Math.max(0, s.order.indexOf(name)) % 5})`;
@@ -265,11 +316,11 @@ function render(d) {
     hist.append(list);
   }
 
-  const pre = $('handoff');
-  const text2 = d.handoffMd || 'HANDOFF.md has not been written yet.';
-  if (pre.textContent !== text2) pre.textContent = text2;
+  const md = d.handoffMd || 'HANDOFF.md has not been written yet.';
+  if (md !== lastNotes) { lastNotes = md; $('handoff').replaceChildren(...notes(md)); }
 }
 
+let lastNotes = null;
 async function tick() {
   try { render(await (await fetch('/api/state')).json()); }
   catch { $('status').textContent = 'Lost contact with the dashboard server'; $('status').className = 'halt'; }
