@@ -116,7 +116,7 @@ export class CliAgent {
           const text = tail.join('\n');
           if (LIMIT_RE.test(text)) {
             this.limitHit = true;
-            this.setUsage({ pct: 100, resetsAt: parseRetryAfter(text), source: 'limit-error' });
+            this.setUsage({ pct: 100, resetsAt: parseRetryAfter(text), shared: null, source: 'limit-error' });
           }
         }
         this._status = this.limitHit ? 'limited' : 'idle';

@@ -2,6 +2,8 @@
   "order": [
     "agy",
     "claude",
+    "claude-opus",
+    "claude-sonnet",
     "codex"
   ],
   "threshold": 95,
@@ -47,6 +49,34 @@
         "--sandbox",
         "workspace-write",
         "--json"
+      ]
+    },
+    "claude-opus": {
+      "type": "claude",
+      "bin": "claude",
+      "args": [
+        "--permission-mode",
+        "acceptEdits",
+        "--allowedTools",
+        "Bash,Read,Edit,Write,Glob,Grep",
+        "--model",
+        "opus",
+        "--effort",
+        "medium"
+      ]
+    },
+    "claude-sonnet": {
+      "type": "claude",
+      "bin": "claude",
+      "args": [
+        "--permission-mode",
+        "acceptEdits",
+        "--allowedTools",
+        "Bash,Read,Edit,Write,Glob,Grep",
+        "--model",
+        "sonnet",
+        "--effort",
+        "medium"
       ]
     }
   }

@@ -5,7 +5,7 @@ work automatically. Agents run one at a time, headless, through their own CLI
 and their existing login:
 
 1. Antigravity CLI (`agy`)
-2. Claude Code (`claude`)
+2. Claude Code (`claude`), on Fable, then Opus (`claude-opus`), then Sonnet (`claude-sonnet`)
 3. Codex CLI (`codex`)
 
 The order is configurable. The relay never reads or reuses stored credentials.
@@ -58,6 +58,11 @@ Options: `--order claude,codex`, `--threshold 90`, `--port 5000`,
   default), on a limit error, on a timeout or after two failed runs, it logs
   the handoff, commits, and starts the next agent with "read HANDOFF.md and
   continue".
+- Claude's 5-hour and weekly limits cover every model on the login. When one
+  of them is the reason for a handoff, the relay skips all Claude agents until
+  it resets, instead of giving each a step first. A limit that belongs to one
+  model only rests the agent running that model. Agents count as one login when
+  their `type`, `bin` and `pre` are the same.
 - After the last agent it returns to the first one whose limit has reset. If
   all are exhausted it sleeps until the earliest reset.
 - The relay stops when `HANDOFF.md` says `STATUS: DONE`.
@@ -108,7 +113,14 @@ reset time, the agent rests for `cooldownMinutes`.
 - `"pty": true` runs an agent under a pseudo-terminal (macOS `script`), for
   CLIs that hang without a terminal. `agy` 1.5.31 did not need it once signed in;
   signed out it waits for a login code, which looks like a hang.
-- `.env`, `.pem` and `.key` files are never committed.
+- Files that usually hold secrets are never committed, and the log names each
+  one it leaves out: `.env` and its variants (`.env.production`, `prod.env`,
+  `.envrc`), private keys and key stores (`.pem`, `.key`, `.p12`, `id_rsa` and
+  similar), credential files (`credentials.json`, `.netrc`, `.aws/credentials`
+  and similar), Terraform `.tfvars` and state, and an `.npmrc` with a token in
+  it. Templates such as `.env.example` are committed. Files are judged by name,
+  so a secret pasted into an ordinary source file is not caught. The full list
+  is in `src/secrets.js`.
 - Every handoff is appended to `.relay/handoffs.jsonl` with reason, timestamp,
   usage and commit, and to the "Relay log" section of `HANDOFF.md`.
 - The relay refuses to start on a dirty working tree.

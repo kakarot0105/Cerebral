@@ -10,6 +10,7 @@ import claude, { parseRateLimit } from '../src/adapters/claude.js';
 import { parseRateLimits } from '../src/adapters/codex.js';
 import { parseUsage } from '../src/adapters/agy.js';
 import { acquireLock, baseMoved, loadConfig, paths, resolveBin, runRelay, stepPrompt } from '../src/relay.js';
+import { secretPath } from '../src/secrets.js';
 import { startDashboard } from '../src/dashboard.js';
 
 const FAKE = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fake-agent.js');
@@ -41,8 +42,13 @@ test('usage parsers read the real formats', () => {
   const claudeInfo = { status: 'allowed', resetsAt: 1797307200, unifiedWindows: {
     five_hour: { utilization: 0.11, resetsAt: 1797307200, status: 'allowed' },
     seven_day: { utilization: 0.01, resetsAt: 1797854400, status: 'allowed' } } };
-  assert.deepEqual(parseRateLimit(claudeInfo), { pct: 11, resetsAt: 1797307200000, limited: false });
-  assert.deepEqual(parseRateLimit({ status: 'rejected', resetsAt: 1797307200 }), { pct: 100, resetsAt: 1797307200000, limited: true });
+  assert.deepEqual(parseRateLimit(claudeInfo), { pct: 11, resetsAt: 1797307200000, limited: false, shared: { pct: 11, resetsAt: 1797307200000 } });
+  assert.deepEqual(parseRateLimit({ status: 'rejected', resetsAt: 1797307200 }), { pct: 100, resetsAt: 1797307200000, limited: true, shared: null });
+
+  // Running Sonnet, another model's full window does not count; its own does.
+  const mixed = { status: 'allowed', unifiedWindows: { five_hour: { utilization: 0.2, resetsAt: 10 }, seven_day_opus: { utilization: 0.99, resetsAt: 20 } } };
+  assert.equal(parseRateLimit(mixed, 'sonnet').pct, 20);
+  assert.deepEqual(parseRateLimit(mixed, 'opus'), { pct: 99, resetsAt: 20000, limited: false, shared: { pct: 20, resetsAt: 10000 } });
 
   const codexInfo = { primary: { used_percent: 1.0, window_minutes: 43200, resets_at: 1799791544 }, secondary: null, rate_limit_reached_type: null };
   assert.deepEqual(parseRateLimits(codexInfo), { pct: 1, resetsAt: 1799791544000, limited: false });
@@ -82,6 +88,42 @@ test('relays through three agents at the usage threshold', async () => {
   assert.equal(fs.existsSync(paths(repo).lock), false);
   assert.equal(git(repo, 'log', 'main', '--format=%s'), 'init'); // main untouched
 });
+
+// Three agents on one login that differ only in --model, then one on another.
+function sharedLogin(mode, util, total) {
+  const cfg = config({ fable: [mode, util], opus: [mode, util], sonnet: [mode, util], codex: ['ok', 0.1] }, total);
+  for (const n of ['fable', 'opus', 'sonnet']) {
+    cfg.agents[n].pre = [FAKE, 'claude', mode, util, String(total)];
+    cfg.agents[n].args = ['--model', n];
+  }
+  return cfg;
+}
+
+for (const [mode, util, what] of [['ok', '0.96', 'nearly full'], ['stream-limit', '1', 'hit']]) {
+  test(`an account-wide window that is ${what} skips every agent on that login`, async () => {
+    const repo = tempRepo();
+    const state = await runRelay({ task: 'x', repo, log: () => {}, config: sharedLogin(mode, util, 2) });
+    assert.equal(state.status, 'done');
+    const h = handoffs(repo);
+    assert.equal(`${h[0].from}>${h[0].to}`, 'fable>codex');
+    assert.match(h[0].reason, /shared with opus, sonnet$/);
+    assert.equal(state.agents.opus.steps + state.agents.sonnet.steps, 0);
+    assert.ok(state.agents.opus.exhaustedUntil >= Date.parse(h[0].ts));
+  });
+}
+
+for (const mode of ['ok', 'stream-limit']) {
+  test(`a full window for one model only stops that model (${mode})`, async () => {
+    const repo = tempRepo();
+    const cfg = sharedLogin(mode, 'opus:0.96', 2);
+    cfg.order = ['opus', 'sonnet'];
+    const state = await runRelay({ task: 'x', repo, log: () => {}, config: cfg });
+    assert.equal(state.status, 'done');
+    const h = handoffs(repo);
+    assert.deepEqual(h.map((x) => `${x.from}>${x.to}`), ['opus>sonnet']);
+    assert.doesNotMatch(h[0].reason, /shared with/);
+  });
+}
 
 test('limit errors hand off, then the relay sleeps and returns to the first reset agent', async () => {
   const repo = tempRepo();
@@ -285,6 +327,60 @@ test('refuses an existing branch and never commits secret files', async () => {
   assert.doesNotMatch(tracked, /\.env|id\.pem/);
   assert.match(tracked, /work\/1\.txt/);
   assert.ok(fs.existsSync(path.join(repo, '.env')));
+});
+
+test('tells secret files from safe ones by name', () => {
+  const repo = tempRepo();
+  for (const f of ['.env', '.env.local', '.env.production', '.env.production.local', '.env.staging', '.env.example.local', '.env.bak',
+    '.env-prod', '.env_prod', '.ENV.Production', 'prod.env', '.envrc', 'apps/web/.env.test', 'a.pem', 'a.key', 'a.p12', 'a.pfx', 'a.p8',
+    'a.jks', 'a.keystore', 'a.ppk', 'id_rsa', 'deploy/id_ed25519', '.netrc', '.pgpass', '.git-credentials', '.htpasswd', '.pypirc',
+    'credentials.json', 'client_secret_123.json', 'service-account.json', 'serviceAccountKey.json', '.streamlit/secrets.toml',
+    'prod.tfvars', 'terraform.tfstate', 'terraform.tfstate.backup', '.aws/credentials', '.docker/config.json']) {
+    assert.equal(secretPath(repo, f), f, `${f} should be blocked`);
+  }
+  for (const f of ['.env.example', '.env.sample', '.env.template', '.env.dist', '.env.production.example', 'example.env', 'apps/web/.env.example',
+    'env.js', 'src/environment.ts', '.environment', 'env.d.ts', 'id_rsa.pub', 'keys.js', 'monkey', 'config.json', 'credentials.js',
+    'src/credentials/index.js', 'terraform.tfvars.example', 'package.json', '.npmrc']) {
+    assert.equal(secretPath(repo, f), null, `${f} should be allowed`);
+  }
+  assert.equal(secretPath(repo, 'app/.env/nested/file.txt'), 'app/.env');
+
+  fs.writeFileSync(path.join(repo, '.npmrc'), 'engine-strict=true\n//registry.npmjs.org/:_authToken=${NPM_TOKEN}\n');
+  assert.equal(secretPath(repo, '.npmrc'), null);
+  fs.writeFileSync(path.join(repo, '.npmrc'), '//registry.npmjs.org/:_authToken=npm_abc123\n');
+  assert.equal(secretPath(repo, '.npmrc'), '.npmrc');
+});
+
+test('commits templates but not secrets, even ones the agent staged or that were tracked', async () => {
+  const repo = tempRepo();
+  fs.writeFileSync(path.join(repo, '.env.staging'), 'OLD=1');
+  fs.writeFileSync(path.join(repo, 'old.pem'), 'old');
+  git(repo, 'add', '-A');
+  git(repo, 'commit', '-q', '-m', 'secrets tracked before the relay');
+  const agent = `
+    const fs = require('fs');
+    const git = (...a) => require('child_process').execFileSync('git', a);
+    fs.mkdirSync('apps/[web]', { recursive: true });
+    for (const f of ['.env', '.env.production', 'apps/[web]/.env.production', 'credentials.json', 'id_rsa', 'staged.key', '.env.example', 'apps/[web]/.env.example', 'apps/[web]/page.js']) fs.writeFileSync(f, 'x');
+    git('add', 'staged.key', '.env.production');
+    fs.writeFileSync('.env.staging', 'NEW=1');
+    fs.unlinkSync('old.pem');
+    process.argv.splice(1, 0, 'x');
+    require(${JSON.stringify(FAKE)});`;
+  const cfg = config({ a: ['ok', 0.1] }, 1);
+  cfg.agents.a.pre = ['-e', agent, 'a', 'ok', '0.1', '1'];
+  const log = [];
+  const state = await runRelay({ task: 'y', repo, log: (l) => log.push(l), config: cfg });
+  assert.equal(state.status, 'done');
+
+  const files = git(repo, 'ls-tree', '-r', '-z', '--name-only', 'HEAD').split('\0').filter(Boolean);
+  assert.deepEqual(files.filter((f) => !f.startsWith('work/')).sort(),
+    ['.env.example', '.env.staging', 'HANDOFF.md', 'README.md', 'apps/[web]/.env.example', 'apps/[web]/page.js']);
+  assert.equal(git(repo, 'show', 'HEAD:.env.staging'), 'OLD=1'); // the edit stays out of history
+  assert.equal(fs.readFileSync(path.join(repo, '.env.production'), 'utf8'), 'x'); // nothing is deleted from disk
+  for (const f of ['.env.production', 'staged.key', 'apps/[web]/.env.production']) {
+    assert.equal(log.filter((l) => l === `Not committed, looks like a secret: ${f}`).length, 1, f);
+  }
 });
 
 test('refuses to start on a dirty working tree', async () => {
