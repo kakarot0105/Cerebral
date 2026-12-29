@@ -5,7 +5,7 @@ work automatically. Agents run one at a time, headless, through their own CLI
 and their existing login:
 
 1. Antigravity CLI (`agy`)
-2. Claude Code (`claude`)
+2. Claude Code (`claude`), on Fable, then Opus (`claude-opus`), then Sonnet (`claude-sonnet`)
 3. Codex CLI (`codex`)
 
 The order is configurable. The relay never reads or reuses stored credentials.
@@ -58,6 +58,11 @@ Options: `--order claude,codex`, `--threshold 90`, `--port 5000`,
   default), on a limit error, on a timeout or after two failed runs, it logs
   the handoff, commits, and starts the next agent with "read HANDOFF.md and
   continue".
+- Claude's 5-hour and weekly limits cover every model on the login. When one
+  of them is the reason for a handoff, the relay skips all Claude agents until
+  it resets, instead of giving each a step first. A limit that belongs to one
+  model only rests the agent running that model. Agents count as one login when
+  their `type`, `bin` and `pre` are the same.
 - After the last agent it returns to the first one whose limit has reset. If
   all are exhausted it sleeps until the earliest reset.
 - The relay stops when `HANDOFF.md` says `STATUS: DONE`.

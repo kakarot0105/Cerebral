@@ -41,8 +41,13 @@ test('usage parsers read the real formats', () => {
   const claudeInfo = { status: 'allowed', resetsAt: 1797307200, unifiedWindows: {
     five_hour: { utilization: 0.11, resetsAt: 1797307200, status: 'allowed' },
     seven_day: { utilization: 0.01, resetsAt: 1797854400, status: 'allowed' } } };
-  assert.deepEqual(parseRateLimit(claudeInfo), { pct: 11, resetsAt: 1797307200000, limited: false });
-  assert.deepEqual(parseRateLimit({ status: 'rejected', resetsAt: 1797307200 }), { pct: 100, resetsAt: 1797307200000, limited: true });
+  assert.deepEqual(parseRateLimit(claudeInfo), { pct: 11, resetsAt: 1797307200000, limited: false, shared: { pct: 11, resetsAt: 1797307200000 } });
+  assert.deepEqual(parseRateLimit({ status: 'rejected', resetsAt: 1797307200 }), { pct: 100, resetsAt: 1797307200000, limited: true, shared: null });
+
+  // Running Sonnet, another model's full window does not count; its own does.
+  const mixed = { status: 'allowed', unifiedWindows: { five_hour: { utilization: 0.2, resetsAt: 10 }, seven_day_opus: { utilization: 0.99, resetsAt: 20 } } };
+  assert.equal(parseRateLimit(mixed, 'sonnet').pct, 20);
+  assert.deepEqual(parseRateLimit(mixed, 'opus'), { pct: 99, resetsAt: 20000, limited: false, shared: { pct: 20, resetsAt: 10000 } });
 
   const codexInfo = { primary: { used_percent: 1.0, window_minutes: 43200, resets_at: 1799791544 }, secondary: null, rate_limit_reached_type: null };
   assert.deepEqual(parseRateLimits(codexInfo), { pct: 1, resetsAt: 1799791544000, limited: false });
@@ -82,6 +87,42 @@ test('relays through three agents at the usage threshold', async () => {
   assert.equal(fs.existsSync(paths(repo).lock), false);
   assert.equal(git(repo, 'log', 'main', '--format=%s'), 'init'); // main untouched
 });
+
+// Three agents on one login that differ only in --model, then one on another.
+function sharedLogin(mode, util, total) {
+  const cfg = config({ fable: [mode, util], opus: [mode, util], sonnet: [mode, util], codex: ['ok', 0.1] }, total);
+  for (const n of ['fable', 'opus', 'sonnet']) {
+    cfg.agents[n].pre = [FAKE, 'claude', mode, util, String(total)];
+    cfg.agents[n].args = ['--model', n];
+  }
+  return cfg;
+}
+
+for (const [mode, util, what] of [['ok', '0.96', 'nearly full'], ['stream-limit', '1', 'hit']]) {
+  test(`an account-wide window that is ${what} skips every agent on that login`, async () => {
+    const repo = tempRepo();
+    const state = await runRelay({ task: 'x', repo, log: () => {}, config: sharedLogin(mode, util, 2) });
+    assert.equal(state.status, 'done');
+    const h = handoffs(repo);
+    assert.equal(`${h[0].from}>${h[0].to}`, 'fable>codex');
+    assert.match(h[0].reason, /shared with opus, sonnet$/);
+    assert.equal(state.agents.opus.steps + state.agents.sonnet.steps, 0);
+    assert.ok(state.agents.opus.exhaustedUntil >= Date.parse(h[0].ts));
+  });
+}
+
+for (const mode of ['ok', 'stream-limit']) {
+  test(`a full window for one model only stops that model (${mode})`, async () => {
+    const repo = tempRepo();
+    const cfg = sharedLogin(mode, 'opus:0.96', 2);
+    cfg.order = ['opus', 'sonnet'];
+    const state = await runRelay({ task: 'x', repo, log: () => {}, config: cfg });
+    assert.equal(state.status, 'done');
+    const h = handoffs(repo);
+    assert.deepEqual(h.map((x) => `${x.from}>${x.to}`), ['opus>sonnet']);
+    assert.doesNotMatch(h[0].reason, /shared with/);
+  });
+}
 
 test('limit errors hand off, then the relay sleeps and returns to the first reset agent', async () => {
   const repo = tempRepo();
