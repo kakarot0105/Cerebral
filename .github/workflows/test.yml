@@ -1,0 +1,37 @@
+name: Tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  # A new push to a pull request cancels its older run. Every push to main runs.
+  group: tests-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Node 20 is the oldest version package.json allows.
+          - { name: "Linux, Node 20", os: ubuntu-latest, node: 20 }
+          - { name: "Linux, Node 26", os: ubuntu-latest, node: 26 }
+          # The pseudo-terminal test is skipped everywhere except macOS.
+          - { name: "macOS, Node 26", os: macos-latest, node: 26 }
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node }}
+      - run: npm test
