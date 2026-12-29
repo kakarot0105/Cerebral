@@ -195,6 +195,54 @@ test('on wake-up the relay notices that the base branch moved and runs the wake-
   assert.match(md, /wake-up check .* FAILED before any agent ran/);
 });
 
+test('a new task after a merged one starts with fresh notes', async () => {
+  const repo = tempRepo();
+  const run = (task, total) => runRelay({ task, repo, log: () => {},
+    config: config({ a: ['ok', 0.1] }, total, { branch: `cerebral/${total}` }) });
+  const notes = () => fs.readFileSync(paths(repo).handoff, 'utf8');
+  const first = await run('first task', 1);
+  assert.equal(first.status, 'done');
+  git(repo, 'checkout', '-q', 'main');
+  git(repo, 'merge', '-q', '--no-edit', first.branch);
+  assert.match(notes(), /STATUS: DONE/); // the merge brought the finished notes along
+
+  const second = await run('second task', 2);
+  assert.equal(second.status, 'done');
+  assert.equal(second.step, 2);
+  assert.notEqual(second.goal, first.goal);
+  assert.match(notes(), /## Goal\nsecond task\n/);
+  assert.doesNotMatch(notes(), /first task/);
+});
+
+test('an unfinished task keeps its notes, with or without the local relay state', async () => {
+  const repo = tempRepo();
+  const run = (task, maxSteps) => runRelay({ task, repo, log: () => {}, config: config({ a: ['ok', 0.1] }, 3, { maxSteps }) });
+  const notes = () => fs.readFileSync(paths(repo).handoff, 'utf8');
+  const first = await run('long task', 1);
+  assert.equal(first.status, 'max-steps');
+
+  const resumed = await run(undefined, 2);
+  assert.equal(resumed.branch, first.branch);
+  assert.match(notes(), /- step 2 by a\n- step 1 by a/);
+
+  // Another clone has the committed notes but no .relay folder.
+  fs.rmSync(paths(repo).dir, { recursive: true });
+  const elsewhere = await runRelay({ task: 'long task', repo, log: () => {},
+    config: config({ a: ['ok', 0.1] }, 3, { branch: 'cerebral/elsewhere' }) });
+  assert.equal(elsewhere.status, 'done');
+  assert.equal(elsewhere.step, 1);
+  assert.match(notes(), /- step 3 by a\n- step 2 by a\n- step 1 by a/);
+});
+
+test('a different task does not inherit unfinished notes', async () => {
+  const repo = tempRepo();
+  const cfg = (total, extra) => config({ a: ['ok', 0.1] }, total, extra);
+  await runRelay({ task: 'long task', repo, log: () => {}, config: cfg(3, { maxSteps: 1 }) });
+  const state = await runRelay({ task: 'long', repo, log: () => {}, config: cfg(1, { branch: 'cerebral/other' }) });
+  assert.equal(state.step, 1);
+  assert.match(fs.readFileSync(paths(repo).handoff, 'utf8'), /## Goal\nlong\n/);
+});
+
 test('extra instructions from the config reach the agent prompt', () => {
   assert.match(stepPrompt('g', 'Use tx to search earlier sessions.'), /Use tx to search earlier sessions\.$/);
   assert.match(stepPrompt('g'), /Ruled out/);

@@ -203,6 +203,14 @@ Then stop. Do not commit, push or switch branches; the relay does that. Do not e
 
 const isDone = (file) => /^STATUS:\s*DONE\b/im.test(fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '');
 
+// HANDOFF.md is committed, so merging a relay branch brings its notes along.
+// Only notes for this same goal that are still unfinished may be continued.
+function notesFit(file, goal) {
+  if (!fs.existsSync(file) || isDone(file)) return false;
+  const text = fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n');
+  return text.includes(`## Goal\n${goal.replace(/\r\n/g, '\n')}\n\n## `);
+}
+
 function appendRelayLog(file, line) {
   let text = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
   if (!/^## Relay log/m.test(text)) text = `${text.trimEnd()}\n\n## Relay log\n`;
@@ -262,7 +270,11 @@ export async function runRelay({ task, repo, config = loadConfig(), testMode = f
     if (!resume) state.base = recordBase(repo);
     checkout(repo, state.branch);
     if (resume) commit(repo, 'relay: recover work left by an interrupted run');
-    if (!fs.existsSync(p.handoff)) fs.writeFileSync(p.handoff, HANDOFF_TEMPLATE(state.goal));
+    const hadNotes = fs.existsSync(p.handoff);
+    if (!hadNotes || (!resume && !notesFit(p.handoff, state.goal))) {
+      fs.writeFileSync(p.handoff, HANDOFF_TEMPLATE(state.goal));
+      if (hadNotes) log('HANDOFF.md was left over from an earlier task; starting this one with fresh notes.');
+    }
     commit(repo, 'relay: start');
     save();
     const noteWake = (why) => {
