@@ -106,7 +106,14 @@ reset time, the agent rests for `cooldownMinutes`.
 - `"pty": true` runs an agent under a pseudo-terminal (macOS `script`), for
   CLIs that hang without a terminal. `agy` 1.5.31 did not need it once signed in;
   signed out it waits for a login code, which looks like a hang.
-- `.env`, `.pem` and `.key` files are never committed.
+- Files that usually hold secrets are never committed, and the log names each
+  one it leaves out: `.env` and its variants (`.env.production`, `prod.env`,
+  `.envrc`), private keys and key stores (`.pem`, `.key`, `.p12`, `id_rsa` and
+  similar), credential files (`credentials.json`, `.netrc`, `.aws/credentials`
+  and similar), Terraform `.tfvars` and state, and an `.npmrc` with a token in
+  it. Templates such as `.env.example` are committed. Files are judged by name,
+  so a secret pasted into an ordinary source file is not caught. The full list
+  is in `src/secrets.js`.
 - Every handoff is appended to `.relay/handoffs.jsonl` with reason, timestamp,
   usage and commit, and to the "Relay log" section of `HANDOFF.md`.
 - The relay refuses to start on a dirty working tree.

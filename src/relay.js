@@ -8,6 +8,7 @@ import { CliAgent } from './agent.js';
 import claude from './adapters/claude.js';
 import agy from './adapters/agy.js';
 import codex from './adapters/codex.js';
+import { secretPath } from './secrets.js';
 
 export const ADAPTERS = { claude, agy, codex };
 
@@ -79,11 +80,23 @@ function wakeUp(repo, state, config, why) {
   return { why, base: state.base?.branch || null, moved: moved && { ref: moved.ref, from: moved.from, to: moved.to, count: moved.count }, check };
 }
 
-// Files an agent might create that must never be committed.
-const NEVER_COMMIT = ['.env', '.env.local', '.env.*.local', '*.pem', '*.key'].map((g) => `:(exclude,glob)**/${g}`);
+// NUL-separated, so unusual file names arrive unquoted.
+const gitFiles = (repo, ...args) =>
+  execFileSync('git', args, { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: Infinity }).split('\0').filter(Boolean);
 
-function commit(repo, message) {
-  git(repo, 'add', '-A', '--', '.', ...NEVER_COMMIT);
+const onDisk = (file) => Boolean(fs.lstatSync(file, { throwIfNoEntry: false }));
+
+// Commits everything except secret files, which stay in the working tree.
+// onSkip gets each path left out. Removing a tracked secret is committed.
+function commit(repo, message, onSkip = () => {}) {
+  const secrets = (files) => [...new Set(files.map((f) => secretPath(repo, f)).filter(Boolean))];
+  const changed = gitFiles(repo, 'ls-files', '-z', '--modified', '--others', '--exclude-standard');
+  const skip = secrets(changed.filter((f) => onDisk(path.join(repo, f))));
+  git(repo, 'add', '-A', '--', '.', ...skip.map((f) => `:(exclude,literal)${f}`));
+  // An agent may have staged one itself.
+  const staged = secrets(gitFiles(repo, 'diff', '--cached', '--name-only', '--no-renames', '--diff-filter=d', '-z'));
+  if (staged.length) git(repo, 'reset', '-q', '--', ...staged.map((f) => `:(literal)${f}`));
+  for (const f of new Set([...skip, ...staged])) onSkip(f);
   if (!git(repo, 'diff', '--cached', '--name-only')) return null;
   git(repo, 'commit', '-q', '-m', message);
   return git(repo, 'rev-parse', '--short', 'HEAD');
@@ -223,6 +236,12 @@ export async function runRelay({ task, repo, config = loadConfig(), testMode = f
   let state;
   let current = null;
   const save = () => writeJson(p.state, state);
+  const skipped = new Set();
+  const commitWork = (message) => commit(repo, message, (file) => {
+    if (skipped.has(file)) return;
+    skipped.add(file);
+    log(`Not committed, looks like a secret: ${file}`);
+  });
   const onAbort = () => current?.stop();
   signal?.addEventListener('abort', onAbort, { once: true });
 
@@ -261,9 +280,9 @@ export async function runRelay({ task, repo, config = loadConfig(), testMode = f
     }
     if (!resume) state.base = recordBase(repo);
     checkout(repo, state.branch);
-    if (resume) commit(repo, 'relay: recover work left by an interrupted run');
+    if (resume) commitWork('relay: recover work left by an interrupted run');
     if (!fs.existsSync(p.handoff)) fs.writeFileSync(p.handoff, HANDOFF_TEMPLATE(state.goal));
-    commit(repo, 'relay: start');
+    commitWork('relay: start');
     save();
     const noteWake = (why) => {
       state.wake = wakeUp(repo, state, config, why);
@@ -342,7 +361,7 @@ export async function runRelay({ task, repo, config = loadConfig(), testMode = f
         appendRelayLog(p.handoff, `${iso(Date.now())}: ${name} removed or gutted HANDOFF.md during step ${state.step}; the previous version was restored. Check the working tree before continuing.`);
       }
       const ok = res.exitCode === 0 && !res.timedOut && !res.limitHit;
-      const sha = commit(repo, `relay(${name}): step ${state.step}${ok ? '' : ' interrupted (wip)'}`);
+      const sha = commitWork(`relay(${name}): step ${state.step}${ok ? '' : ' interrupted (wip)'}`);
       // Tell whoever runs next that this step was cut off, and where its partial work is.
       if (ok) state.wake = null;
       state.interrupted = ok ? null : {
@@ -376,7 +395,7 @@ export async function runRelay({ task, repo, config = loadConfig(), testMode = f
         const ts = iso(Date.now());
         const note = ok ? '' : ' The last step was interrupted; check the working tree before continuing.';
         appendRelayLog(p.handoff, `${ts}: ${name} -> ${next || 'nobody yet (all agents exhausted)'} (${reason}).${note}`);
-        const hsha = commit(repo, `relay: handoff ${name} -> ${next || 'none'} (${reason})`);
+        const hsha = commitWork(`relay: handoff ${name} -> ${next || 'none'} (${reason})`);
         fs.appendFileSync(p.handoffs, `${JSON.stringify({ ts, step: state.step, from: name, to: next, reason, usage: u, commit: hsha || sha })}\n`);
         log(`Handoff: ${name} -> ${next || 'none'} (${reason}).`);
         if (config.push) { try { git(repo, 'push', '-u', 'origin', state.branch); } catch (err) { log(`Push failed: ${err.message.split('\n')[0]}`); } }
