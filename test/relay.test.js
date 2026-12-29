@@ -10,6 +10,7 @@ import claude, { parseRateLimit } from '../src/adapters/claude.js';
 import { parseRateLimits } from '../src/adapters/codex.js';
 import { parseUsage } from '../src/adapters/agy.js';
 import { acquireLock, baseMoved, loadConfig, paths, resolveBin, runRelay, stepPrompt } from '../src/relay.js';
+import { secretPath } from '../src/secrets.js';
 import { startDashboard } from '../src/dashboard.js';
 
 const FAKE = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fake-agent.js');
@@ -278,6 +279,60 @@ test('refuses an existing branch and never commits secret files', async () => {
   assert.doesNotMatch(tracked, /\.env|id\.pem/);
   assert.match(tracked, /work\/1\.txt/);
   assert.ok(fs.existsSync(path.join(repo, '.env')));
+});
+
+test('tells secret files from safe ones by name', () => {
+  const repo = tempRepo();
+  for (const f of ['.env', '.env.local', '.env.production', '.env.production.local', '.env.staging', '.env.example.local', '.env.bak',
+    '.env-prod', '.env_prod', '.ENV.Production', 'prod.env', '.envrc', 'apps/web/.env.test', 'a.pem', 'a.key', 'a.p12', 'a.pfx', 'a.p8',
+    'a.jks', 'a.keystore', 'a.ppk', 'id_rsa', 'deploy/id_ed25519', '.netrc', '.pgpass', '.git-credentials', '.htpasswd', '.pypirc',
+    'credentials.json', 'client_secret_123.json', 'service-account.json', 'serviceAccountKey.json', '.streamlit/secrets.toml',
+    'prod.tfvars', 'terraform.tfstate', 'terraform.tfstate.backup', '.aws/credentials', '.docker/config.json']) {
+    assert.equal(secretPath(repo, f), f, `${f} should be blocked`);
+  }
+  for (const f of ['.env.example', '.env.sample', '.env.template', '.env.dist', '.env.production.example', 'example.env', 'apps/web/.env.example',
+    'env.js', 'src/environment.ts', '.environment', 'env.d.ts', 'id_rsa.pub', 'keys.js', 'monkey', 'config.json', 'credentials.js',
+    'src/credentials/index.js', 'terraform.tfvars.example', 'package.json', '.npmrc']) {
+    assert.equal(secretPath(repo, f), null, `${f} should be allowed`);
+  }
+  assert.equal(secretPath(repo, 'app/.env/nested/file.txt'), 'app/.env');
+
+  fs.writeFileSync(path.join(repo, '.npmrc'), 'engine-strict=true\n//registry.npmjs.org/:_authToken=${NPM_TOKEN}\n');
+  assert.equal(secretPath(repo, '.npmrc'), null);
+  fs.writeFileSync(path.join(repo, '.npmrc'), '//registry.npmjs.org/:_authToken=npm_abc123\n');
+  assert.equal(secretPath(repo, '.npmrc'), '.npmrc');
+});
+
+test('commits templates but not secrets, even ones the agent staged or that were tracked', async () => {
+  const repo = tempRepo();
+  fs.writeFileSync(path.join(repo, '.env.staging'), 'OLD=1');
+  fs.writeFileSync(path.join(repo, 'old.pem'), 'old');
+  git(repo, 'add', '-A');
+  git(repo, 'commit', '-q', '-m', 'secrets tracked before the relay');
+  const agent = `
+    const fs = require('fs');
+    const git = (...a) => require('child_process').execFileSync('git', a);
+    fs.mkdirSync('apps/[web]', { recursive: true });
+    for (const f of ['.env', '.env.production', 'apps/[web]/.env.production', 'credentials.json', 'id_rsa', 'staged.key', '.env.example', 'apps/[web]/.env.example', 'apps/[web]/page.js']) fs.writeFileSync(f, 'x');
+    git('add', 'staged.key', '.env.production');
+    fs.writeFileSync('.env.staging', 'NEW=1');
+    fs.unlinkSync('old.pem');
+    process.argv.splice(1, 0, 'x');
+    require(${JSON.stringify(FAKE)});`;
+  const cfg = config({ a: ['ok', 0.1] }, 1);
+  cfg.agents.a.pre = ['-e', agent, 'a', 'ok', '0.1', '1'];
+  const log = [];
+  const state = await runRelay({ task: 'y', repo, log: (l) => log.push(l), config: cfg });
+  assert.equal(state.status, 'done');
+
+  const files = git(repo, 'ls-tree', '-r', '-z', '--name-only', 'HEAD').split('\0').filter(Boolean);
+  assert.deepEqual(files.filter((f) => !f.startsWith('work/')).sort(),
+    ['.env.example', '.env.staging', 'HANDOFF.md', 'README.md', 'apps/[web]/.env.example', 'apps/[web]/page.js']);
+  assert.equal(git(repo, 'show', 'HEAD:.env.staging'), 'OLD=1'); // the edit stays out of history
+  assert.equal(fs.readFileSync(path.join(repo, '.env.production'), 'utf8'), 'x'); // nothing is deleted from disk
+  for (const f of ['.env.production', 'staged.key', 'apps/[web]/.env.production']) {
+    assert.equal(log.filter((l) => l === `Not committed, looks like a secret: ${f}`).length, 1, f);
+  }
 });
 
 test('refuses to start on a dirty working tree', async () => {
