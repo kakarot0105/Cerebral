@@ -3,11 +3,16 @@
 // It speaks the same stream format as Claude Code so the real parser is used.
 import fs from 'node:fs';
 
-const [name, mode, util, total] = process.argv.slice(2);
+let [name, mode, util, total] = process.argv.slice(2);
 const resetsAt = Math.ceil(Date.now() / 1000) + 2;
+// "0.96" fills the account-wide 5-hour window; "opus:0.96" only that model's own.
+const [own, ownUtil] = util.includes(':') ? util.split(':') : [];
+if (own && process.argv[process.argv.indexOf('--model') + 1] !== own) mode = 'ok'; // that limit is another model's
 const event = (status) => console.log(JSON.stringify({
   type: 'rate_limit_event',
-  rate_limit_info: { status, resetsAt, unifiedWindows: { five_hour: { utilization: Number(util), resetsAt, status } } },
+  rate_limit_info: { status, ...(status === 'rejected' && { rateLimitType: own ? `seven_day_${own}` : 'five_hour' }), resetsAt, unifiedWindows: {
+    five_hour: { utilization: own ? 0.1 : Number(util), resetsAt, status },
+    ...(own && { [`seven_day_${own}`]: { utilization: Number(ownUtil), resetsAt, status } }) } },
 }));
 
 function once(tag) {

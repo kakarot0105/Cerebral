@@ -209,6 +209,10 @@ function appendRelayLog(file, line) {
   fs.writeFileSync(file, `${text.trimEnd()}\n- ${line}\n`);
 }
 
+// Agents started by the same command use the same login; `args` such as --model
+// do not change that. A wrapper that switches accounts goes in `bin` or `pre`.
+const sameLogin = (a, b) => JSON.stringify([a.type, a.bin, a.pre]) === JSON.stringify([b.type, b.bin, b.pre]);
+
 const iso = (ms) => new Date(ms).toISOString();
 
 export async function runRelay({ task, repo, config = loadConfig(), testMode = false, signal, log = console.log }) {
@@ -312,7 +316,7 @@ export async function runRelay({ task, repo, config = loadConfig(), testMode = f
       const a = state.agents[name];
       if (a.exhaustedUntil) { // its limit has reset; old numbers are stale
         a.exhaustedUntil = null;
-        agents[name].setUsage({ pct: null, resetsAt: null, source: 'reset' });
+        agents[name].setUsage({ pct: null, resetsAt: null, shared: null, source: 'reset' });
       }
 
       state.step++;
@@ -372,6 +376,14 @@ export async function runRelay({ task, repo, config = loadConfig(), testMode = f
       if (reason && !isDone(p.handoff)) {
         a.exhaustedUntil = until;
         failures = 0;
+        // An account-wide limit also stops the agents that use the same login.
+        const resting = until && u.shared?.pct >= threshold ? order.filter((n) => n !== name && sameLogin(config.agents[n], config.agents[name])) : [];
+        for (const n of resting) {
+          const reset = u.shared.resetsAt > Date.now() ? u.shared.resetsAt : cooldown;
+          state.agents[n].exhaustedUntil = Math.max(state.agents[n].exhaustedUntil || 0, reset);
+          agents[n].setUsage({ pct: u.shared.pct, resetsAt: reset, shared: u.shared, source: u.source });
+        }
+        if (resting.length) reason += `, shared with ${resting.join(', ')}`;
         const next = pick(idx + 1);
         const ts = iso(Date.now());
         const note = ok ? '' : ' The last step was interrupted; check the working tree before continuing.';
